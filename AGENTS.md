@@ -20,3 +20,15 @@
 - `platform/` — isolated Claude Code & Cursor adapters
 - `scripts/` & `bin/` — minimal-PATH POSIX/Windows shims and 1-command installer/upgrader/doctor
 - `tests/` — real-repo zero-mock test suite
+
+## Child DOX Index
+The root owns product scope, release requirements, top-level manifests, CI, and the shared rules above. Read the indexed contract for each affected area before editing it.
+
+- `server/AGENTS.md` covers CLI, MCP, hooks, and state.
+- `scripts/AGENTS.md` covers installers, runtime launchers, and distribution archives.
+- `tests/AGENTS.md` covers regression fixtures and release verification.
+- `docs/AGENTS.md` covers research, engineering reviews, and reusable solutions.
+- `uat/AGENTS.md` covers acceptance records and local evidence.
+- `rules/AGENTS.md` supplies the shipped operating discipline. Its size limit applies to that file alone.
+- `skills/AGENTS.md` covers shared lifecycle playbooks.
+- `platform/AGENTS.md` covers host adapters. The root retains the native specialists in `agents/`.

@@ -10,11 +10,13 @@ Anvil unifies all 7 product engineering stages—**Research → Plan → Build �
 ./scripts/install.sh --install --doctor
 ```
 
-Upgrade in place (atomically swaps files, preserves persistent SQLite state, and refreshes Antigravity's running MCP server):
+Upgrade in place. With `--doctor`, the POSIX installer checks retained SQLite state and validates the staged bundle before replacing the current installation. It requests an Antigravity MCP refresh when the host supplies a session token.
 
 ```sh
 ./scripts/install.sh --upgrade --doctor
 ```
+
+The default install links the CLI at `~/.local/bin/anvil` when that name is free. If you already have another tool there, the installer preserves it and prints the path to Anvil's own launcher.
 
 Check version status or uninstall cleanly:
 
@@ -28,6 +30,8 @@ Cross-platform targets (`antigravity` default, plus `workspace`, `claude`, `curs
 ```sh
 ./scripts/install.sh --install --target claude
 ```
+
+The POSIX Codex target links skills into `~/.agents/skills`. Upgrade and uninstall move unchanged v1.1 copies from a recorded installation to a printed archive path outside the skills directory. Edited copies and name collisions stay in place. Check any warnings for skills that still use a local copy. This bridge does not register an MCP server.
 
 Or in Claude Code (2.1.275+) directly from the marketplace repo:
 
@@ -57,7 +61,7 @@ Windows (PowerShell):
 
 ## Architecture & CLI
 
-Every MCP tool has a 1:1 standalone CLI mirror via `./bin/anvil`:
+The CLI exposes all eight tool families. Some structured inputs, including UAT journey lists and estimated change size, are available only through MCP.
 
 ```sh
 ./bin/anvil map
@@ -69,6 +73,12 @@ Every MCP tool has a 1:1 standalone CLI mirror via `./bin/anvil`:
 ./bin/anvil state classify --task "Build new API endpoint"
 ./bin/anvil doctor
 ```
+
+## Release evidence
+
+Commit the product changes before capturing passing CLI or HTTP evidence. Keep local state outside the project and ignore generated test output. If a check fails, record the fix, capture fresh evidence and repeat the affected checks. A recorded fix invalidates earlier passes across the ledger.
+
+Run `./bin/anvil uat finalize` before preflight. The receipt covers the ledger and the latest evidence hashes. Keep those files available on the machine that runs preflight. Older receipts without a ledger digest require fresh finalization. Committing only the ledger, log or verified captures can preserve UAT, while quality and security must run on the final commit. See the [v1.1 engineering review](docs/engineering-review-v1.1.md) for reproduced failures and remaining limits.
 
 ## Components
 

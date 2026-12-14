@@ -222,6 +222,8 @@ def _build_chatgpt_bundle(root: Path, out_dir: Path, include_mcp: bool) -> Path:
         "skills",
         "server",
         "bin/anvil",
+        "scripts/_find_python.sh",
+        "scripts/run-cli.sh",
         "assets/logo.svg",
         "assets/icon.png",
         "README.md",
@@ -230,10 +232,8 @@ def _build_chatgpt_bundle(root: Path, out_dir: Path, include_mcp: bool) -> Path:
     ]
     if include_mcp:
         entries.extend([
-            "scripts/_find_python.sh",
             "scripts/run-mcp.sh",
             "scripts/run-mcp-http.sh",
-            "scripts/run-cli.sh",
             "scripts/run-mcp.cmd",
         ])
     with zipfile.ZipFile(out_path, "w") as zf:

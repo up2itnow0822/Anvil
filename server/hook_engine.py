@@ -74,7 +74,12 @@ def _resolve_cwd(payload: Dict[str, Any]) -> str:
     return str(payload.get("cwd") or first_ws or "")
 
 
-def _handle_session_start(payload: Dict[str, Any]) -> Dict[str, Any]:
+def _handle_session_start(payload: Dict[str, Any], platform_name: str) -> Dict[str, Any]:
+    if platform_name == "cursor":
+        return {"permission": "allow"}
+    if platform_name not in ("antigravity", "claude"):
+        return {}
+
     from .common import load_config, resolve_repo_root
     from .state_db import StateDB
 
@@ -89,13 +94,17 @@ def _handle_session_start(payload: Dict[str, Any]) -> Dict[str, Any]:
             f"Active GOAL.md ({goal['version']}, {goal['status']}/{goal['phase']}): {goal['title']} "
             f"[{len(goal['unchecked'])} unproven criteria]"
         )
+    context = " | ".join(parts)[:1000]
     handoff = StateDB().pop_handoff(repo, consume=True)
     if handoff:
-        parts.append("Pending context-relay handoff:\n" + str(handoff["content"])[:2000])
-    if not parts:
+        message = "Pending context-relay handoff:\n" + str(handoff["content"])[:4000]
+        context = f"{context}\n{message}" if context else message
+    if not context:
         return {}
-    msg = "[anvil] " + " | ".join(parts[:2]) + (("\n" + parts[2]) if len(parts) > 2 else "")
-    return {"injectSteps": [{"systemMessage": {"systemMessage": msg[:3000]}}]}
+    context = "[anvil] " + context
+    if platform_name == "claude":
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+    return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
 
 
 def _extract_tokens_from_entry(obj: Dict[str, Any]) -> Optional[Tuple[int, int]]:
@@ -312,16 +321,18 @@ def run_hook_cli(event: str, platform_name: str = "antigravity") -> int:
         sys.stdout.flush()
         return 0
 
-    handlers = {
-        "session-start": _handle_session_start,
-        "pre-invocation": _handle_pre_invocation,
-        "pre-tool-use": _handle_pre_tool_use,
-        "post-tool-use": _handle_post_tool_use,
-        "stop": _handle_stop,
-    }
-    handler = handlers.get(event)
-    result = handler(payload) if handler else {}
-    adapted, exit_code = _adapt_output(event, platform_name, result)
+    if event == "session-start":
+        adapted, exit_code = _handle_session_start(payload, platform_name), 0
+    else:
+        handlers = {
+            "pre-invocation": _handle_pre_invocation,
+            "pre-tool-use": _handle_pre_tool_use,
+            "post-tool-use": _handle_post_tool_use,
+            "stop": _handle_stop,
+        }
+        handler = handlers.get(event)
+        result = handler(payload) if handler else {}
+        adapted, exit_code = _adapt_output(event, platform_name, result)
     sys.stdout.write(json.dumps(adapted, separators=(",", ":")) + "\n")
     sys.stdout.flush()
     return exit_code

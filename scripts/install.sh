@@ -33,10 +33,10 @@ while [ $# -gt 0 ]; do
       cat <<'EOF'
 Usage: ./scripts/install.sh [OPTIONS]
   --install           Install Anvil (default)
-  --upgrade           Atomically upgrade in place + refresh running Antigravity MCP
+  --upgrade           Upgrade in place + refresh running Antigravity MCP
   --uninstall         Remove installed plugin (keeps data unless --purge-data)
   --check             Compare installed version vs source (0=same, 10=update available, 2=missing)
-  --doctor            Also run doctor after install/upgrade
+  --doctor            Validate the staged bundle before install/upgrade
   --doctor-only       Run diagnostics only
   --purge-data        Remove persistent SQLite data on --uninstall
   --target <name>     antigravity (default) | workspace | claude | cursor | codex
@@ -96,25 +96,46 @@ case "$TARGET" in
     ;;
 esac
 
+run_bundle_doctor() {
+  PLUGIN_ROOT="$1" PLUGIN_DATA="$2" "$1/scripts/run-cli.sh" doctor --cwd "$1" --data-dir "$2"
+}
+
+clean_install_stage() {
+  if [ -d "$backup" ]; then
+    if [ -e "$DEST_DIR" ] || [ -L "$DEST_DIR" ]; then
+      echo "anvil install: previous bundle retained at $backup" >&2
+      return
+    fi
+    mv "$backup" "$DEST_DIR" || return
+  fi
+  rm -rf "$work_dir"
+}
+
 copy_bundle() {
   target_parent=$(dirname "$DEST_DIR")
-  mkdir -p "$target_parent" "$DATA_DIR"
-  staging="$target_parent/.${PLUGIN_NAME}.staging.$$"
-  backup="$target_parent/.${PLUGIN_NAME}.bak.$$"
-  rm -rf "$staging" "$backup"
-  mkdir -p "$staging"
+  mkdir -p "$target_parent"
+  work_dir=$(mktemp -d "$target_parent/.${PLUGIN_NAME}.install.XXXXXXXX")
+  staging="$work_dir/$PLUGIN_NAME"
+  backup="$work_dir/previous"
+  trap clean_install_stage 0
+  trap 'exit 1' HUP INT TERM
+  mkdir "$staging"
 
-  # Copy clean plugin files (exclude .git, caches, temp UAT artifacts)
+  # Keep staging and previous workspace installs out of a source checkout's bundle.
   (
     cd "$SRC_DIR"
     tar --exclude='.git' \
+        --exclude='.agents/plugins' \
+        --exclude='.anvil.install.*' \
         --exclude='__pycache__' \
         --exclude='.pytest_cache' \
         --exclude='.ruff_cache' \
         --exclude='*.pyc' \
         --exclude='uat' \
-        -cf - .
-  ) | (cd "$staging" && tar -xf -)
+        -cf "$work_dir/bundle.tar" .
+  )
+  tar -xf "$work_dir/bundle.tar" -C "$staging"
+  rm -f "$work_dir/bundle.tar"
 
   chmod 0755 \
     "$staging/bin/anvil" \
@@ -124,16 +145,45 @@ copy_bundle() {
     "$staging/scripts/run-cli.sh" \
     "$staging/scripts/install.sh"
 
-  # Atomic swap preserving rollback on failure
+  if [ "$RUN_DOCTOR" -eq 1 ]; then
+    if [ -f "$DATA_DIR/state.sqlite" ]; then
+      "$PY" - "$DATA_DIR/state.sqlite" <<'PY'
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+uri = Path(sys.argv[1]).resolve().as_uri() + "?mode=ro"
+try:
+    with closing(sqlite3.connect(uri, uri=True, timeout=3.0)) as db:
+        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            sys.exit("anvil install: retained SQLite state failed quick_check")
+        tables = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        missing = {"feedback_queue", "handoffs", "receipts", "solutions"} - tables
+        if missing:
+            sys.exit("anvil install: retained SQLite state is missing tables: " + ", ".join(sorted(missing)))
+except sqlite3.Error as exc:
+    sys.exit(f"anvil install: cannot read retained SQLite state: {exc}")
+PY
+    fi
+    validation_data="$work_dir/doctor-data"
+    mkdir "$validation_data"
+    printf '%s\n' "$PY" > "$validation_data/python_path"
+    ANVIL_DATA_DIR="$validation_data" run_bundle_doctor "$staging" "$validation_data"
+  fi
+
+  mkdir -p "$DATA_DIR"
+  # Keep the previous bundle until the replacement has moved into place.
   if [ -d "$DEST_DIR" ]; then
     mv "$DEST_DIR" "$backup"
   fi
   if mv "$staging" "$DEST_DIR"; then
+    if [ "$TARGET" = "codex" ]; then
+      sync_codex_bridge "$backup"
+    fi
     rm -rf "$backup"
   else
-    [ -d "$backup" ] && mv "$backup" "$DEST_DIR"
-    rm -rf "$staging"
-    echo "anvil install: atomic swap failed" >&2
+    echo "anvil install: bundle replacement failed" >&2
     exit 1
   fi
 
@@ -152,6 +202,8 @@ meta = {
 }
 open(sys.argv[6], "w", encoding="utf-8").write(json.dumps(meta, indent=2) + "\n")
 ' "$SRC_VER" "$TARGET" "$DEST_DIR" "$SRC_DIR" "$PY" "$DATA_DIR/.install-meta.json"
+  clean_install_stage
+  trap - 0 HUP INT TERM
 }
 
 refresh_antigravity_mcp() {
@@ -166,33 +218,34 @@ refresh_antigravity_mcp() {
     "http://${ls_addr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1 || true
 }
 
+is_installed_cli_link() {
+  [ -L "$1" ] && [ "$(readlink "$1")" = "$DEST_DIR/bin/anvil" ]
+}
+
 link_cli_bin() {
   [ "$TARGET" = "antigravity" ] || return 0
   bin_dir="$HOME/.local/bin"
+  link_path="$bin_dir/anvil"
   mkdir -p "$bin_dir" 2>/dev/null || return 0
-  ln -sf "$DEST_DIR/bin/anvil" "$bin_dir/anvil" 2>/dev/null || true
+  if is_installed_cli_link "$link_path"; then
+    return 0
+  fi
+  if ! "$PY" -c 'import os, sys; os.symlink(sys.argv[1], sys.argv[2])' \
+    "$DEST_DIR/bin/anvil" "$link_path" 2>/dev/null; then
+    echo "anvil install: kept $link_path unchanged. Run $DEST_DIR/bin/anvil directly." >&2
+  fi
 }
 
 unlink_cli_bin() {
   [ "$TARGET" = "antigravity" ] || return 0
   link_path="$HOME/.local/bin/anvil"
-  if [ -L "$link_path" ]; then
-    target_path=$(readlink "$link_path" 2>/dev/null || true)
-    case "$target_path" in
-      *"/anvil/bin/anvil") rm -f "$link_path" ;;
-    esac
+  if is_installed_cli_link "$link_path"; then
+    rm -f "$link_path"
   fi
 }
 
-install_codex_bridge() {
-  skills_dst="$HOME/.agents/skills"
-  mkdir -p "$skills_dst"
-  for sdir in "$DEST_DIR"/skills/*; do
-    [ -d "$sdir" ] || continue
-    sname=$(basename "$sdir")
-    rm -rf "${skills_dst:?}/${sname:?}"
-    cp -R "$sdir" "$skills_dst/$sname"
-  done
+sync_codex_bridge() {
+  "$PY" "$SRC_DIR/scripts/codex_bridge.py" "$DEST_DIR" "$1" "$DATA_DIR" "$ACTION"
 }
 
 case "$ACTION" in
@@ -211,13 +264,16 @@ case "$ACTION" in
     ;;
   doctor)
     if [ -x "$DEST_DIR/scripts/run-cli.sh" ]; then
-      PLUGIN_ROOT="$DEST_DIR" PLUGIN_DATA="$DATA_DIR" "$DEST_DIR/scripts/run-cli.sh" doctor --cwd "$DEST_DIR" --data-dir "$DATA_DIR"
+      run_bundle_doctor "$DEST_DIR" "$DATA_DIR"
     else
-      PLUGIN_ROOT="$SRC_DIR" PLUGIN_DATA="$DATA_DIR" "$SRC_DIR/scripts/run-cli.sh" doctor --cwd "$SRC_DIR" --data-dir "$DATA_DIR"
+      run_bundle_doctor "$SRC_DIR" "$DATA_DIR"
     fi
     exit $?
     ;;
   uninstall)
+    if [ "$TARGET" = "codex" ]; then
+      sync_codex_bridge "$DEST_DIR"
+    fi
     unlink_cli_bin
     if [ -d "$DEST_DIR" ]; then
       rm -rf "$DEST_DIR"
@@ -235,17 +291,11 @@ case "$ACTION" in
     OLD_VER=$(read_version "$DEST_DIR/.antigravity-plugin/plugin.json")
     copy_bundle
     link_cli_bin
-    if [ "$TARGET" = "codex" ]; then
-      install_codex_bridge
-    fi
     refresh_antigravity_mcp
     if [ -n "$OLD_VER" ]; then
       echo "anvil ($TARGET): upgraded $OLD_VER -> $SRC_VER at $DEST_DIR"
     else
       echo "anvil ($TARGET): installed $SRC_VER at $DEST_DIR"
-    fi
-    if [ "$RUN_DOCTOR" -eq 1 ]; then
-      PLUGIN_ROOT="$DEST_DIR" PLUGIN_DATA="$DATA_DIR" "$DEST_DIR/scripts/run-cli.sh" doctor --cwd "$DEST_DIR" --data-dir "$DATA_DIR"
     fi
     ;;
 esac
