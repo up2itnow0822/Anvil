@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "./scripts/run-hook.sh pre-tool-use --platform cursor"
+      }
+    ],
+    "afterFileEdit": [
+      {
+        "command": "./scripts/run-hook.sh post-tool-use --platform cursor"
+      }
+    ]
+  }
+}

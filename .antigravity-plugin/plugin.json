@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "anvil",
+  "displayName": "Anvil",
+  "version": "1.1.0",
+  "description": "Full-lifecycle engineering plugin: Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with deterministic quality, OWASP security, and release gates.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Classify this task with anvil and run a structural map + diff quality gate",
+    "Run a full OWASP security scan and evidence-enforced black-box UAT pass",
+    "Verify release preflight, clean-room install smoke test, and README code-truth claims"
+  ],
+  "author": {
+    "name": "Bill Wilson",
+    "url": "https://github.com/up2itnow0822"
+  },
+  "homepage": "https://github.com/up2itnow0822/Anvil",
+  "repository": "https://github.com/up2itnow0822/Anvil",
+  "license": "Apache-2.0",
+  "keywords": [
+    "engineering",
+    "workflow",
+    "security",
+    "uat",
+    "code-quality",
+    "release",
+    "marketing",
+    "maintenance"
+  ]
+}

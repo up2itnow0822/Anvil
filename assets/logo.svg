@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Anvil Engineering Plugin Logo">
+  <defs>
+    <linearGradient id="anvilMetal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+  </defs>
+  <!-- High-contrast geometric anvil with ~12% transparent margin, legible on light & dark themes -->
+  <g stroke="#0F172A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Top spark / precision diamond -->
+    <polygon points="146,32 158,56 182,68 158,80 146,104 134,80 110,68 134,56" fill="url(#spark)"/>
+    <!-- Anvil horn & face -->
+    <path d="M36,112 L212,112 L212,134 C212,146 202,154 188,154 L172,154 L182,190 L214,202 L214,218 L66,218 L66,202 L98,190 L108,154 L88,154 C62,154 44,136 36,112 Z" fill="url(#anvilMetal)"/>
+    <!-- Crisp highlight edge for dark-theme pop -->
+    <line x1="62" y1="124" x2="198" y2="124" stroke="#E0F2FE" stroke-width="5"/>
+  </g>
+</svg>

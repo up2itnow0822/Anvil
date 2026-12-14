@@ -1,0 +1,79 @@
+{
+  "checks": [
+    {
+      "evidence_path": "uat/evidence/cli-v11-doctor-1797198698328.txt",
+      "evidence_sha256": "0e4cc67072c07d3474046b914de98493851f3371ef48faa87a864504c184bb01",
+      "head_sha": "a61ed5e8f8a64e058325f894d2a88fa452bd3686",
+      "id": "UAT-11-01",
+      "journey": "doctor-and-path",
+      "outcome": "PASS",
+      "recorded_at": 1797198712.93961,
+      "req_ids": [],
+      "summary": "REQ-001 REQ-005 anvil v1.1.0 doctor PASS (agy+claude validate, sqlite quick_check, ~/.local/bin/anvil)"
+    },
+    {
+      "evidence_path": "uat/evidence/cli-v11-py314-1797198704732.txt",
+      "evidence_sha256": "d7f727f3aa8b9a469d82823d1609722da3d633c65b889ccab0813bea53f2bade",
+      "head_sha": "a61ed5e8f8a64e058325f894d2a88fa452bd3686",
+      "id": "UAT-11-02",
+      "journey": "tests-py314",
+      "outcome": "PASS",
+      "recorded_at": 1797198713.016995,
+      "req_ids": [],
+      "summary": "REQ-002 REQ-003 REQ-007 23/23 zero-mock tests PASS on Python 3.14.6 (exact tokens, multi-lang JS/TS, symlink CLI)"
+    },
+    {
+      "evidence_path": "uat/evidence/cli-v11-py39-1797198711109.txt",
+      "evidence_sha256": "6f5522d04c5391e6d7d251c771158df2238abba27dbee1be4833d8dfea2b8474",
+      "head_sha": "a61ed5e8f8a64e058325f894d2a88fa452bd3686",
+      "id": "UAT-11-03",
+      "journey": "tests-py39",
+      "outcome": "PASS",
+      "recorded_at": 1797198713.0954828,
+      "req_ids": [],
+      "summary": "REQ-002 REQ-003 23/23 zero-mock tests PASS on /usr/bin/python3 3.9.6"
+    },
+    {
+      "evidence_path": "uat/evidence/cli-v11-quality-sec-1797198711393.txt",
+      "evidence_sha256": "0bde6bc5596003cb89e6cf45c9d37135030ef3a8cef0b9649a78af1a025cf532",
+      "head_sha": "a61ed5e8f8a64e058325f894d2a88fa452bd3686",
+      "id": "UAT-11-04",
+      "journey": "self-quality",
+      "outcome": "PASS",
+      "recorded_at": 1797198713.1729012,
+      "req_ids": [],
+      "summary": "REQ-004 v1.1.0 full self-quality PASS (26 files, 0/0/0)"
+    },
+    {
+      "evidence_path": "uat/evidence/cli-v11-clean-room-1797198712776.txt",
+      "evidence_sha256": "ecc0bc77b022f38644dfcf0d1c3d9e837a28cb6595c90e1a2a9bbcc71e19b868",
+      "head_sha": "a61ed5e8f8a64e058325f894d2a88fa452bd3686",
+      "id": "UAT-11-05",
+      "journey": "clean-room",
+      "outcome": "PASS",
+      "recorded_at": 1797198713.250992,
+      "req_ids": [],
+      "summary": "REQ-005 Clean-room isolated-HOME v1.1.0 install + doctor PASS"
+    },
+    {
+      "evidence_path": "uat/evidence/http-v11-ls-healthz-1797198712858.json",
+      "evidence_sha256": "530c7039e438be1a59abf5138c7cd9fcf398f47384a51010fc9145bfaaa88c58",
+      "head_sha": "a61ed5e8f8a64e058325f894d2a88fa452bd3686",
+      "id": "UAT-11-06",
+      "journey": "http-capture",
+      "outcome": "PASS",
+      "recorded_at": 1797198713.330509,
+      "req_ids": [],
+      "summary": "REQ-006 Real HTTP capture 200 OK against Antigravity Language Server /healthz"
+    }
+  ],
+  "created_at": 1797198697.1706,
+  "fixes": [],
+  "head_sha": "a61ed5e8f8a64e058325f894d2a88fa452bd3686",
+  "journeys": [
+    "core-end-to-end"
+  ],
+  "last_fix_at": 0.0,
+  "schema": "anvil.uat.v1",
+  "title": "Anvil v1.1.0 Full-Lifecycle Plugin"
+}

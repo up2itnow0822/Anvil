@@ -1,0 +1,194 @@
+"""Real zero-mock tests for Streamable HTTP MCP bridge and Claude/ChatGPT upload bundles."""
+from __future__ import annotations
+
+import http.client
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+from server import VERSION  # noqa: E402
+from server.mcp_http import create_http_server  # noqa: E402
+
+
+def _load_build_module():
+    spec = importlib.util.spec_from_file_location("build_dist", REPO_ROOT / "scripts" / "build-dist.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _http_req(
+    port: int,
+    method: str,
+    path: str,
+    body: Optional[bytes] = None,
+    headers: Optional[Dict[str, str]] = None,
+) -> Tuple[int, bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        hdrs = dict(headers or {})
+        if body is not None:
+            hdrs.setdefault("Content-Type", "application/json")
+        conn.request(method, path, body=body, headers=hdrs)
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+class TestStreamableHTTPMCP(unittest.TestCase):
+    def test_http_mcp_auth_and_jsonrpc_lifecycle(self) -> None:
+        token = "anvil-test-bearer-9921"
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = create_http_server(host="127.0.0.1", port=0, data_dir=tmp, auth_token=token)
+            port = srv.server_address[1]
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                code, raw = _http_req(port, "GET", "/healthz")
+                self.assertEqual(code, 200)
+                health = json.loads(raw.decode("utf-8"))
+                self.assertEqual(health["status"], "ok")
+                self.assertEqual(health["transport"], "streamable-http")
+
+                init_body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}).encode("utf-8")
+                unauth_code, _ = _http_req(port, "POST", "/mcp", body=init_body)
+                self.assertEqual(unauth_code, 401)
+                bad_code, _ = _http_req(port, "POST", "/mcp", body=init_body, headers={"Authorization": "Bearer wrong"})
+                self.assertEqual(bad_code, 401)
+
+                auth_hdr = {"Authorization": f"Bearer {token}"}
+                ok_code, ok_raw = _http_req(port, "POST", "/mcp", body=init_body, headers=auth_hdr)
+                self.assertEqual(ok_code, 200)
+                self.assertEqual(json.loads(ok_raw.decode("utf-8"))["result"]["serverInfo"]["version"], VERSION)
+
+                notif_body = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode("utf-8")
+                notif_code, _ = _http_req(port, "POST", "/mcp", body=notif_body, headers=auth_hdr)
+                self.assertEqual(notif_code, 202)
+
+                list_body = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).encode("utf-8")
+                list_code, list_raw = _http_req(port, "POST", "/mcp", body=list_body, headers=auth_hdr)
+                self.assertEqual(list_code, 200)
+                self.assertEqual(len(json.loads(list_raw.decode("utf-8"))["result"]["tools"]), 8)
+
+                del_code, _ = _http_req(port, "DELETE", "/mcp", headers=auth_hdr)
+                self.assertEqual(del_code, 204)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                thread.join(timeout=5)
+
+
+class TestUploadReadyBundles(unittest.TestCase):
+    def _assert_clean_archive(self, archive: Path) -> zipfile.ZipFile:
+        zf = zipfile.ZipFile(archive, "r")
+        names = zf.namelist()
+        self.assertGreater(len(names), 10)
+        for name in names:
+            self.assertNotIn("__pycache__", name)
+            self.assertNotIn(".DS_Store", name)
+            self.assertFalse(name.startswith(".git/"))
+            self.assertFalse(name.endswith(".pyc"))
+        return zf
+
+    def _verify_claude_plugin(self, plugin_path: Path, tmp_root: Path) -> None:
+        with self._assert_clean_archive(plugin_path) as zf:
+            names = set(zf.namelist())
+            self.assertIn(".claude-plugin/plugin.json", names)
+            self.assertIn(".mcp.json", names)
+            self.assertIn("hooks/hooks.json", names)
+            self.assertNotIn(".antigravity-plugin/plugin.json", names)
+            self.assertTrue((zf.getinfo("scripts/run-mcp.sh").external_attr >> 16) & 0o111)
+            for name in names:
+                if name.endswith("/SKILL.md"):
+                    frontmatter = zf.read(name).decode("utf-8").split("---", 2)[1].replace("description: >-", "description:")
+                    self.assertNotIn("<", frontmatter)
+                    self.assertNotIn(">", frontmatter)
+            extract_dir = tmp_root / "claude_unpacked"
+            zf.extractall(extract_dir)
+            claude_cli = shutil.which("claude")
+            if claude_cli:
+                proc = subprocess.run([claude_cli, "plugin", "validate", str(extract_dir)], capture_output=True, text=True, timeout=15)
+                self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+    def _verify_claude_mcpb(self, mcpb_path: Path, tmp_root: Path) -> None:
+        with self._assert_clean_archive(mcpb_path) as zf:
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            self.assertEqual(manifest["manifest_version"], "0.3")
+            self.assertEqual(manifest["version"], VERSION)
+            self.assertEqual(len(manifest["tools"]), 8)
+            self.assertIn("icon.png", zf.namelist())
+            extract_dir = tmp_root / "mcpb_unpacked"
+            zf.extractall(extract_dir)
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(extract_dir)
+            env["PLUGIN_ROOT"] = str(extract_dir)
+            env["ANVIL_DATA_DIR"] = str(tmp_root / "mcpb_data")
+            req_blob = (
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+                + "\n"
+                + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+                + "\n"
+            )
+            proc = subprocess.run([sys.executable, "-u", "-m", "server.mcp_server"], input=req_blob, capture_output=True, text=True, env=env, timeout=15)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            lines = [json.loads(ln) for ln in proc.stdout.strip().splitlines()]
+            self.assertEqual(len(lines[1]["result"]["tools"]), 8)
+
+    def _verify_openai_archives(self, chatgpt_zip: Path, codex_zip: Path) -> None:
+        with self._assert_clean_archive(chatgpt_zip) as zf:
+            names = set(zf.namelist())
+            self.assertIn("plugin.json", names)
+            self.assertIn(".codex-plugin/plugin.json", names)
+            self.assertNotIn("mcp.json", names)
+            self.assertNotIn(".mcp.json", names)
+            root_m = json.loads(zf.read("plugin.json").decode("utf-8"))
+            self.assertEqual(root_m["$schema"], "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
+            self.assertIn("com.openai", root_m["extensions"])
+            self.assertEqual(len([n for n in names if n.startswith("skills/") and n.endswith("/SKILL.md")]), 11)
+        with self._assert_clean_archive(codex_zip) as zf:
+            names = set(zf.namelist())
+            self.assertIn("plugin.json", names)
+            self.assertIn(".codex-plugin/plugin.json", names)
+            self.assertIn("mcp.json", names)
+            self.assertIn("scripts/run-mcp.sh", names)
+            mcp_cfg = json.loads(zf.read("mcp.json").decode("utf-8"))
+            self.assertEqual(mcp_cfg["mcpServers"]["anvil"]["type"], "stdio")
+
+    def test_build_and_validate_claude_and_chatgpt_archives(self) -> None:
+        mod = _load_build_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            out_dir = tmp_root / "dist"
+            res: Dict[str, Any] = mod.build_all(REPO_ROOT, out_dir)
+            self.assertEqual(res["status"], "pass")
+            self.assertEqual(len(res["artifacts"]), 5)
+            self.assertTrue((out_dir / "UPLOAD-GUIDE.md").is_file())
+            self.assertTrue((out_dir / "SHA256SUMS.txt").is_file())
+
+            claude_plugin = out_dir / f"anvil-claude-plugin-v{VERSION}.plugin"
+            claude_zip = out_dir / f"anvil-claude-plugin-v{VERSION}.zip"
+            self.assertEqual(claude_plugin.read_bytes(), claude_zip.read_bytes())
+
+            self._verify_claude_plugin(claude_plugin, tmp_root)
+            self._verify_claude_mcpb(out_dir / f"anvil-claude-desktop-v{VERSION}.mcpb", tmp_root)
+            self._verify_openai_archives(
+                out_dir / f"anvil-chatgpt-plugin-v{VERSION}.zip",
+                out_dir / f"anvil-codex-mcp-plugin-v{VERSION}.zip",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
