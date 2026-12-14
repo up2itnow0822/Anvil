@@ -16,10 +16,18 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from server import VERSION  # noqa: E402
+from server.engines.version_sync import sync_versions  # noqa: E402
 from server.mcp_server import TOOL_SPECS  # noqa: E402
 
 SKIP_PARTS = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".git", ".DS_Store", "dist"})
 FIXED_ZIP_TIME = (2026, 12, 13, 0, 0, 0)
+RELEASE_VERSION_FILES = {
+    ".antigravity-plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    ".cursor-plugin/plugin.json",
+    "server/__init__.py",
+}
 
 
 def _iter_tree(root: Path, rel_paths: Iterable[str]) -> List[Tuple[str, Path]]:
@@ -282,6 +290,27 @@ def _sha256_file(path: Path) -> str:
 
 
 def build_all(root: Path = REPO_ROOT, out_dir: Optional[Path] = None) -> Dict[str, Any]:
+    check = sync_versions(root)
+    versions = check["versions"]
+    missing = sorted(RELEASE_VERSION_FILES - versions.keys())
+    if check["status"] != "pass" or not check["in_sync"] or missing:
+        message = check.get("error")
+        if not message:
+            message = "Release manifests must contain matching, valid versions."
+            if missing:
+                message += " Missing valid release versions: " + ", ".join(missing) + "."
+        return {"status": "error", "error": message, "versions": versions}
+    source_version = versions["server/__init__.py"]
+    if source_version != VERSION:
+        return {
+            "status": "error",
+            "error": (
+                f"Source version {source_version} differs from the loaded runtime version {VERSION}. "
+                "Run scripts/build-dist.py in a fresh Python process from the source checkout. "
+                "If the versions still differ, pass -X pycache_prefix=<empty-dir> to Python."
+            ),
+            "versions": versions,
+        }
     dest = (out_dir or (root / "dist")).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     artifacts: List[Path] = []
@@ -317,7 +346,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     out = Path(ns.out_dir) if ns.out_dir else None
     result = build_all(REPO_ROOT, out)
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
-    return 0
+    return 0 if result["status"] == "pass" else 1
 
 
 if __name__ == "__main__":

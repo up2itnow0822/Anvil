@@ -12,7 +12,7 @@ from ..common import (
     resolve_repo_root,
 )
 from ..state_db import StateDB
-from .ship_engine import _read_versions
+from .version_sync import known_versions
 
 AI_SLOP_PHRASES = (
     "delve into",
@@ -95,7 +95,7 @@ def _init_marketing_spine(repo: Path, product_name: Optional[str] = None) -> Dic
     target = repo / ".agents" / "product-marketing.md"
     if target.is_file():
         return {"status": "ok", "created": False, "path": str(target.relative_to(repo))}
-    versions = _read_versions(repo)
+    versions = known_versions(repo)
     ver = next(iter(versions.values()), "1.0.0")
     name = product_name or repo.name
     template = (
@@ -227,7 +227,7 @@ def run_market_audit(
     if act != "audit":
         return {"status": "error", "error": f"Unknown market action: {action}"}
 
-    actual_versions: Set[str] = set(_read_versions(repo).values())
+    actual_versions: Set[str] = set(known_versions(repo).values())
     code_corpus = _collect_code_corpus(repo)
     docs = [repo / rel for rel in ("README.md", ".agents/product-marketing.md", "llms.txt") if (repo / rel).is_file()]
     findings = _check_readme_basics(repo) + _audit_html_seo(repo)

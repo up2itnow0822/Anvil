@@ -12,6 +12,7 @@
 6. **Zero-mocks tests:** All tests in `tests/` run against real git repositories, real SQLite databases, real subprocesses, and real local HTTP servers.
 7. **Dogfooding:** Keep modules concise and modular (`<= 450` LOC per file where practical, clean helper functions) so `bin/anvil quality` and `bin/anvil security` stay green on this repo itself.
 8. **Installation CI:** The required `build` job must fail if the POSIX matrix, native Windows installer or either real host check fails or is skipped. Pin the Claude Code and Codex CLI archives to official releases and SHA-256 digests. Verify before extraction and run the host tests offline in temporary profiles without account credentials.
+9. **Release versions:** Use the same static version checks for shipping and distribution. A setter must verify the files on disk before reporting success. Packaging must reject missing or inconsistent Anvil declarations before touching the output directory.
 
 ## Layout
 - `.antigravity-plugin/`, `.claude-plugin/`, `.cursor-plugin/` — platform manifests

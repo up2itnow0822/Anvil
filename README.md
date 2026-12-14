@@ -88,6 +88,14 @@ The CLI exposes all eight tool families. Some structured inputs, including UAT j
 ./bin/anvil doctor
 ```
 
+## Release versions
+
+Run `./bin/anvil ship version_sync` to inspect static declarations without writing files. Pass `--set-version "$RELEASE"` to apply an explicit SemVer to the declarations. Python package metadata also requires a PEP 440-compatible value.
+
+The command covers `plugin.json` at the root and in `.antigravity-plugin`, `.claude-plugin`, `.cursor-plugin`, and `.codex-plugin`. It also covers `package.json`, `VERSION` in `server/__init__.py`, and a static version in `pyproject.toml` under `[project]` or a standalone `[tool.poetry]`. A Claude marketplace must identify one matching plugin with a local source of `.` or `./`. Dynamic or ambiguous Python versions block the operation.
+
+The setter validates the edit plan before writing and rereads the files before reporting success. Applying the same value again leaves the files unchanged. A write or verification failure triggers an attempt to restore the changes it made. An interruption or concurrent edit can leave a partial update. Check the reported error and Git diff before retrying. Building, tagging, and publishing are separate actions. Anvil's archive builder requires matching, valid declarations in the required source manifests and checks the loaded runtime before writing archives.
+
 ## Release evidence
 
 Commit the product changes before capturing passing CLI or HTTP evidence. Keep local state outside the project and ignore generated test output. If a check fails, record the fix, capture fresh evidence and repeat the affected checks. A recorded fix invalidates earlier passes across the ledger.

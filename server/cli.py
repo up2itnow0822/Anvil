@@ -57,7 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_ship = sub.add_parser("ship", parents=[common], allow_abbrev=False, help="Run release preflight, version sync, changelog, or clean-room smoke")
     p_ship.add_argument("action", choices=("preflight", "version_sync", "changelog", "clean_room_smoke"))
-    p_ship.add_argument("--set-version", default=None)
+    p_ship.add_argument("--set-version", default=None, help="Set and verify static release versions with version_sync")
     p_ship.add_argument("--since", default=None)
     p_ship.add_argument("--allow-dirty", action="store_true")
     p_ship.add_argument("--smoke-cmd", nargs=argparse.REMAINDER, default=None)
