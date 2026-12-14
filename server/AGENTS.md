@@ -7,7 +7,9 @@ Expose the same engines through the CLI and MCP, and deliver lifecycle events to
 The runtime owns argument mapping, protocol framing, hook translation and SQLite state. The repository root defines the supported Python versions, tool count and platform rules.
 
 ## Local Contracts
-- Route CLI arguments through `dispatch_tool`. Keep JSON-RPC stdout free of diagnostics.
+- Define public tool inputs in `tool_inputs.py`. Use the same schemas for MCP discovery, CLI options and validation in `dispatch_tool`. Keep JSON-RPC stdout free of diagnostics.
+- Preserve omitted values, explicit false and empty lists. Keep `data_dir` at the transport boundary. Pass child argument vectors through unchanged after the optional separator.
+- Reserve quality, security, UAT, shipping and marketing receipts for their engines. Manual receipts cover planning, research and custom stages.
 - Resolve repository and data paths through `common.py`. Use the repository root and revision together when reading receipts.
 - Preserve each host's event-specific output shape. Only consume pending context on a delivery path.
 

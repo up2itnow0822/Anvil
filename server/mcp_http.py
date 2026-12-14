@@ -68,7 +68,7 @@ class _MCPRequestHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b""
         try:
             return 200, json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (ValueError, RecursionError):
             return 400, None
 
     def do_GET(self) -> None:  # noqa: N802
