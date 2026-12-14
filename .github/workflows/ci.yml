@@ -42,3 +42,11 @@ jobs:
 
       - name: Verify Claude & ChatGPT dist packaging
         run: python3 scripts/build-dist.py
+
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    needs: [verify]
+    steps:
+      - name: Verify matrix passed
+        run: echo "Anvil CI verify matrix passed."

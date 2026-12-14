@@ -78,6 +78,12 @@ class TestGuardsAndSecurity(unittest.TestCase):
             subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
             res = evaluate_shell_command("git push origin HEAD", cwd=str(repo))
             self.assertEqual(res["decision"], "deny")
+            cd_res = evaluate_shell_command(f"cd {repo} && git push origin HEAD", cwd=str(repo.parent))
+            self.assertEqual(cd_res["decision"], "deny")
+            from server.engines.shell_guard import split_shell_segments
+            segs, _, err = split_shell_segments("gh pr merge https://github.com/org/repo/pull/1 --merge --match-head-commit abc123")
+            self.assertFalse(err)
+            self.assertIn("https://github.com/org/repo/pull/1", segs[0])
 
     def test_edit_guard_blocks_mocks_secrets_live_hooks_and_user_basename_bypass(self) -> None:
         with tempfile.TemporaryDirectory() as td:

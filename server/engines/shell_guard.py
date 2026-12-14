@@ -39,7 +39,7 @@ def split_shell_segments(command: str) -> Tuple[List[List[str]], List[str], bool
     current: List[str] = []
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&<>()")
-        lexer.whitespace_split = False
+        lexer.whitespace_split = True
         tokens = list(lexer)
     except ValueError:
         return [], [], True
@@ -246,6 +246,17 @@ def _eval_segment(cmd: List[str], raw_cmd: str, work_dir: Path, config: Dict[str
     return worst
 
 
+def _next_work_dir(cmd: List[str], work_dir: Path) -> Optional[Path]:
+    if _bin_name(cmd[0]) != "cd" or len(cmd) < 2 or cmd[1].startswith("-"):
+        return None
+    cand = Path(os.path.expanduser(cmd[1]))
+    cand = cand if cand.is_absolute() else (work_dir / cand)
+    try:
+        return cand.resolve() if cand.is_dir() else work_dir
+    except OSError:
+        return work_dir
+
+
 def evaluate_shell_command(
     command: str,
     cwd: Optional[str] = None,
@@ -269,6 +280,10 @@ def evaluate_shell_command(
     for seg in segments:
         cmd = _strip_env_wrappers(seg)
         if not cmd:
+            continue
+        moved = _next_work_dir(cmd, work_dir)
+        if moved is not None:
+            work_dir = moved
             continue
         res = _eval_segment(cmd, command, work_dir, config, _depth)
         if rank.get(res["decision"], 0) > rank.get(worst["decision"], 0):
