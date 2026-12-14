@@ -8,12 +8,15 @@ Tests own fixtures and assertions. CI selects the platform matrix.
 
 ## Local Contracts
 Use temporary roots for mutable state. Keep the default suite runnable without optional host applications or network services.
+- Invoke `windows_install.py` directly on Windows with PowerShell 7. Run MCP and hooks from the installed target configuration with no checkout paths in the environment.
+- Run `claude_install.py` and `codex_install.py` separately with real host binaries. Each needs a temporary home, a local marketplace and proof of installation and removal. Keep these tests free of logins and model calls.
 
 ## Work Guidance
 Prove the original failure and include the corresponding successful case.
 
 ## Verification
 Run `python3 -W error::ResourceWarning -m unittest discover -s tests -v` on both runtime generations specified by the root contract.
+See [installation checks](../README.md#installation-checks) for the explicit platform commands. A missing host must fail its dedicated job.
 
 ## Child DOX Index
 No child boundaries.

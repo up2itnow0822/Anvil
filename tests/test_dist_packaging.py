@@ -101,6 +101,9 @@ class TestUploadReadyBundles(unittest.TestCase):
             self.assertNotIn(".DS_Store", name)
             self.assertFalse(name.startswith(".git/"))
             self.assertFalse(name.endswith(".pyc"))
+        if "scripts/run-mcp.cmd" in names:
+            self.assertIn("scripts/run-python.cmd", names)
+            self.assertIn("scripts/run-cli.cmd", names)
         return zf
 
     def _verify_claude_plugin(self, plugin_path: Path, tmp_root: Path) -> None:
@@ -183,6 +186,8 @@ class TestUploadReadyBundles(unittest.TestCase):
             self.assertIn("mcp.json", names)
             self.assertIn("scripts/run-mcp.sh", names)
             mcp_cfg = json.loads(zf.read("mcp.json").decode("utf-8"))
+            self.assertEqual(mcp_cfg["$schema"], "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json")
+            self.assertEqual(mcp_cfg["mcpServers"]["anvil"]["command"], "sh")
             self.assertEqual(mcp_cfg["mcpServers"]["anvil"]["type"], "stdio")
 
     def test_build_and_validate_claude_and_chatgpt_archives(self) -> None:
