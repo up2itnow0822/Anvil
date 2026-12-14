@@ -149,10 +149,11 @@ def _codex_compat_manifest(include_mcp: bool) -> Dict[str, Any]:
 
 def _codex_mcp_config() -> Dict[str, Any]:
     return {
+        "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
         "mcpServers": {
             "anvil": {
                 "type": "stdio",
-                "command": "/bin/sh",
+                "command": "sh",
                 "args": ["./scripts/run-mcp.sh"],
             }
         }
@@ -179,6 +180,8 @@ def _build_claude_plugin(root: Path, out_dir: Path) -> List[Path]:
         "scripts/run-cli.sh",
         "scripts/run-mcp.cmd",
         "scripts/run-hook.cmd",
+        "scripts/run-cli.cmd",
+        "scripts/run-python.cmd",
         "assets/logo.svg",
         "assets/icon.png",
         "README.md",
@@ -235,6 +238,8 @@ def _build_chatgpt_bundle(root: Path, out_dir: Path, include_mcp: bool) -> Path:
             "scripts/run-mcp.sh",
             "scripts/run-mcp-http.sh",
             "scripts/run-mcp.cmd",
+            "scripts/run-python.cmd",
+            "scripts/run-cli.cmd",
         ])
     with zipfile.ZipFile(out_path, "w") as zf:
         _write_zip_entry(zf, "plugin.json", _json_bytes(_openai_root_manifest(include_mcp)))

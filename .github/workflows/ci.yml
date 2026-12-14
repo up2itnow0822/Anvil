@@ -43,10 +43,78 @@ jobs:
       - name: Verify Claude & ChatGPT dist packaging
         run: python3 scripts/build-dist.py
 
+  windows-install:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Exercise PowerShell, installed transports and retained state
+        shell: pwsh
+        run: python -W error::ResourceWarning tests/windows_install.py -v
+
+  host-install:
+    name: Install in ${{ matrix.host }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: Claude Code
+            url: https://github.com/anthropics/claude-code/releases/download/v2.1.346/claude-linux-x64.tar.gz
+            sha256: 60f9a09285b5e4cc8dad9c9851a59ddd9d51012f6cb5b6fa0e2584fc29f1ad6e
+            binary: claude
+            variable: CLAUDE_BIN
+            test: tests/claude_install.py
+          - host: Codex
+            url: https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.tar.gz
+            sha256: ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c
+            binary: codex-x86_64-unknown-linux-musl
+            variable: CODEX_BIN
+            test: tests/codex_install.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify official host archive before extracting the CLI
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          HOST_URL: ${{ matrix.url }}
+          SHA256: ${{ matrix.sha256 }}
+          BINARY: ${{ matrix.binary }}
+        run: |
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 "$HOST_URL" -o host.tar.gz
+          printf '%s  host.tar.gz\n' "$SHA256" | sha256sum --check -
+          tar -xzf host.tar.gz -- "$BINARY"
+          test -x "$BINARY"
+      - name: Run offline as the runner user with a clean environment
+        shell: bash
+        env:
+          HOST_BIN: ${{ runner.temp }}/${{ matrix.binary }}
+          HOST_VAR: ${{ matrix.variable }}
+          TEST_FILE: ${{ matrix.test }}
+        run: |
+          # Only unshare needs privileges. Drop them before running any checkout code.
+          sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            /usr/bin/env -i PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" "$HOST_VAR=$HOST_BIN" \
+            /usr/bin/python3 -W error::ResourceWarning "$TEST_FILE" -v
+
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: [verify]
+    needs: [verify, windows-install, host-install]
+    if: ${{ always() }}
     steps:
-      - name: Verify matrix passed
-        run: echo "Anvil CI verify matrix passed."
+      - name: Require every verification and installation job to pass
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          printf '%s\n' "$RESULTS"
+          jq -e 'length == 3 and all(.[]; . == "success")' <<< "$RESULTS"

@@ -39,12 +39,26 @@ Or in Claude Code (2.1.275+) directly from the marketplace repo:
 /plugin install anvil --marketplace up2itnow0822/Anvil
 ```
 
-Windows (PowerShell):
+On Windows use PowerShell 7 and Python 3.9 or newer. Choose `antigravity`, `claude` or `cursor`. The installer writes native MCP and hook commands for that target. Run an upgrade if you move the Python installation.
 
 ```powershell
 .\scripts\install.ps1 -Action install -Target antigravity
 .\scripts\install.ps1 -Action doctor -Target antigravity
 ```
+
+Use `-Action upgrade` to validate a replacement before switching bundles. Ordinary uninstall retains data. The installer configures the files on disk. The host may require separate registration.
+
+## Installation checks
+
+The [CI workflow](.github/workflows/ci.yml) runs three installation checks in addition to the standard test matrix. Each uses temporary profiles. The two Linux jobs verify pinned host archives from GitHub Releases, then run offline without signing in or making model requests.
+
+| Environment | Local command | What it verifies |
+| --- | --- | --- |
+| Native Windows with PowerShell 7 | `python tests/windows_install.py -v` | Installs all three targets in paths with spaces, exercises the installed MCP and hook commands, runs doctor and checks upgrade and uninstall. A broken upgrade must preserve the working installation. |
+| Claude Code on Linux or macOS | `python3 tests/claude_install.py -v` | Registers the local marketplace, installs and validates the cached plugin, runs the installed CLI and declared MCP command, then removes the plugin and marketplace. |
+| Codex on Linux or macOS | `python3 tests/codex_install.py -v` | Installs the built ZIP through a temporary local marketplace. Codex must report 11 enabled skills from its cache and all eight tools from the running MCP server before uninstall. |
+
+Set `CLAUDE_BIN` or `CODEX_BIN` to the absolute path of the matching executable if it is outside PATH. Windows coverage exercises the adapter commands directly. Desktop application registration for Antigravity and Cursor remains a separate check.
 
 ## What Makes Anvil Different
 

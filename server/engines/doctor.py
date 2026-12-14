@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -76,11 +77,15 @@ def _check_static_invariants(root: Path) -> Dict[str, Any]:
         issues.append("Invariant I-9 violated: root plugin.json present (use .antigravity-plugin/plugin.json)")
     if not (root / ".antigravity-plugin" / "plugin.json").is_file():
         issues.append("Missing .antigravity-plugin/plugin.json")
-    for script in ("scripts/run-mcp.sh", "scripts/run-hook.sh", "scripts/run-cli.sh", "scripts/install.sh", "bin/anvil"):
+    scripts = ("scripts/run-mcp.sh", "scripts/run-hook.sh", "scripts/run-cli.sh", "scripts/install.sh", "bin/anvil")
+    if os.name == "nt":
+        scripts = ("scripts/run-mcp.cmd", "scripts/run-hook.cmd", "scripts/run-cli.cmd",
+                   "scripts/run-python.cmd", "scripts/install.ps1")
+    for script in scripts:
         sp = root / script
         if not sp.is_file():
             issues.append(f"Missing {script}")
-        elif not os.access(sp, os.X_OK):
+        elif os.name != "nt" and not os.access(sp, os.X_OK):
             issues.append(f"{script} is not executable (chmod 0755 required)")
     return {"pass": len(issues) == 0, "issues": issues}
 
@@ -119,10 +124,35 @@ def _check_agy_validate(root: Path) -> Dict[str, Any]:
     }
 
 
-def _check_minimal_path(root: Path) -> Dict[str, Any]:
+def _probe_env(root: Path, data_dir: Optional[Path] = None) -> Dict[str, str]:
     env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin", "PLUGIN_ROOT": str(root)}
+    if data_dir:
+        env["PLUGIN_DATA"] = str(data_dir)
+    if os.name == "nt":
+        system_root = os.environ["SystemRoot"]
+        system32 = Path(system_root) / "System32"
+        env.update({
+            "SystemRoot": system_root, "ComSpec": str(system32 / "cmd.exe"),
+            "PATH": str(system32), "USERPROFILE": str(Path.home()),
+            "ANVIL_PYTHON": sys.executable,
+        })
+        for key in ("TEMP", "TMP"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+    return env
+
+
+def _probe_command(root: Path, script: str) -> List[str]:
+    if os.name == "nt":
+        # Use a fixed relative command with cwd=root. Keep user paths out of cmd's parser.
+        return [str(Path(os.environ["SystemRoot"]) / "System32/cmd.exe"), "/d", "/c", f"scripts\\run-{script}.cmd"]
+    return ["/bin/sh", str(root / "scripts" / f"run-{script}.sh")]
+
+
+def _check_minimal_path(root: Path) -> Dict[str, Any]:
+    env = _probe_env(root)
     t0 = time.monotonic()
-    code, out, err = run_proc(["/bin/sh", str(root / "scripts" / "run-cli.sh"), "--version"], cwd=root, timeout=10, env=env)
+    code, out, err = run_proc([*_probe_command(root, "cli"), "--version"], cwd=root, timeout=10, env=env)
     return {
         "pass": code == 0 and "anvil" in out.lower(),
         "exit_code": code,
@@ -157,7 +187,7 @@ def _evaluate_mcp_responses(parsed: List[Dict[str, Any]], rc: int, elapsed_ms: i
 
 
 def _check_live_mcp_handshake(root: Path, data_dir: Path) -> Dict[str, Any]:
-    env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin", "PLUGIN_ROOT": str(root), "PLUGIN_DATA": str(data_dir)}
+    env = _probe_env(root, data_dir)
     reqs = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "anvil-doctor", "version": "1.0.0"}}},
         {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
@@ -167,7 +197,7 @@ def _check_live_mcp_handshake(root: Path, data_dir: Path) -> Dict[str, Any]:
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
-            ["/bin/sh", str(root / "scripts" / "run-mcp.sh"), "--data-dir", str(data_dir)],
+            _probe_command(root, "mcp"), cwd=root,
             input="\n".join(json.dumps(r) for r in reqs) + "\n",
             capture_output=True, text=True, timeout=10, env=env, check=False,
         )
@@ -181,7 +211,7 @@ def _check_live_mcp_handshake(root: Path, data_dir: Path) -> Dict[str, Any]:
 
 def _run_one_hook_case(root: Path, env: Dict[str, str], ev: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     t0 = time.monotonic()
-    code, out, err = run_proc(["/bin/sh", str(root / "scripts" / "run-hook.sh"), ev], cwd=root, timeout=8, env=env, stdin_text=json.dumps(payload))
+    code, out, err = run_proc([*_probe_command(root, "hook"), ev], cwd=root, timeout=8, env=env, stdin_text=json.dumps(payload))
     ms = int((time.monotonic() - t0) * 1000)
     try:
         parsed = json.loads(out) if out.strip() else {}
@@ -196,7 +226,8 @@ def _run_one_hook_case(root: Path, env: Dict[str, str], ev: str, payload: Dict[s
 
 
 def _check_synthetic_hooks(root: Path, data_dir: Path) -> Dict[str, Any]:
-    env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin", "PLUGIN_ROOT": str(root), "PLUGIN_DATA": str(data_dir), "ANVIL_SKIP_LIVE_GH": "1"}
+    env = _probe_env(root, data_dir)
+    env["ANVIL_SKIP_LIVE_GH"] = "1"
     cases = (
         ("session-start", {"conversationId": "doc-1", "cwd": str(root), "hookEventName": "SessionStart"}),
         ("pre-invocation", {"conversationId": "doc-1", "cwd": str(root), "invocationNum": 1, "initialNumSteps": 4, "hookEventName": "PreInvocation"}),

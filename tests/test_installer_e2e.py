@@ -1,4 +1,4 @@
-"""Zero-mock end-to-end installer lifecycle & Windows JSON rewrite test in an isolated temp HOME (REQ-001, REQ-005)."""
+"""POSIX installer lifecycle in an isolated HOME (REQ-001, REQ-005)."""
 from __future__ import annotations
 
 import json
@@ -218,13 +218,16 @@ class TestInstallerE2E(unittest.TestCase):
         self.assertEqual(metadata.read_bytes(), previous_metadata)
         self.assertTrue(previous_file.is_file())
 
-    def test_windows_hooks_json_rewrite_produces_valid_json(self) -> None:
-        raw = (REPO_ROOT / "hooks.json").read_text(encoding="utf-8")
-        rewritten = raw.replace("./scripts/run-hook.sh", ".\\\\scripts\\\\run-hook.cmd")
-        parsed = json.loads(rewritten)
-        self.assertIn("anvil-hooks", parsed)
-        cmd = parsed["anvil-hooks"]["SessionStart"][0]["command"]
-        self.assertEqual(cmd, ".\\scripts\\run-hook.cmd session-start")
+    def test_doctor_rejects_a_broken_installed_launcher(self) -> None:
+        self.assertEqual(self._install("--install").returncode, 0)
+        launcher = self.dest / "scripts/run-mcp.sh"
+        launcher.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        doctor = self._install("--doctor")
+        self.assertNotEqual(doctor.returncode, 0)
+        report = json.loads(doctor.stdout)
+        self.assertEqual(report["status"], "fail")
+        self.assertFalse(report["mcp_handshake"]["pass"])
+        self.assertTrue(report["hooks_contract"]["pass"])
 
 
 if __name__ == "__main__":
