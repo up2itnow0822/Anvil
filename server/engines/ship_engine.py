@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import tempfile
 import time
@@ -13,98 +12,17 @@ from typing import Any, Dict, List, Optional
 from ..common import IGNORE_DIRS, git_branch, git_head_sha, resolve_repo_root, run_proc
 from ..state_db import StateDB
 from .uat_ledger import receipt_matches_ledger
-
-SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$")
-
-MANIFEST_CANDIDATES = (
-    ".antigravity-plugin/plugin.json",
-    ".claude-plugin/plugin.json",
-    ".cursor-plugin/plugin.json",
-    "plugin.json",
-    "package.json",
-)
+from .version_sync import sync_versions as _sync_versions
 
 
-def _read_json_version(path: Path) -> Optional[str]:
-    if not path.is_file():
-        return None
-    try:
-        ver = json.loads(path.read_text(encoding="utf-8")).get("version")
-        return ver if isinstance(ver, str) else None
-    except (OSError, ValueError):
-        return None
-
-
-def _read_marketplace_version(repo: Path) -> Optional[str]:
-    mp = repo / ".claude-plugin" / "marketplace.json"
-    if not mp.is_file():
-        return None
-    try:
-        plugins = json.loads(mp.read_text(encoding="utf-8")).get("plugins") or []
-        ver = plugins[0].get("version") if plugins and isinstance(plugins[0], dict) else None
-        return ver if isinstance(ver, str) else None
-    except (OSError, ValueError):
-        return None
-
-
-def _read_versions(repo: Path) -> Dict[str, str]:
-    versions: Dict[str, str] = {}
-    for rel in MANIFEST_CANDIDATES:
-        ver = _read_json_version(repo / rel)
-        if ver:
-            versions[rel] = ver
-    mp_ver = _read_marketplace_version(repo)
-    if mp_ver:
-        versions[".claude-plugin/marketplace.json"] = mp_ver
-    for rel, pat in (("pyproject.toml", r'(?m)^\s*version\s*=\s*"([^"]+)"'), ("server/__init__.py", r'(?m)^VERSION\s*=\s*"([^"]+)"')):
-        fpath = repo / rel
-        if fpath.is_file():
-            m = re.search(pat, fpath.read_text(encoding="utf-8", errors="ignore"))
-            if m:
-                versions[rel] = m.group(1)
-    return versions
-
-
-def _write_marketplace_version(repo: Path, target_version: str) -> bool:
-    mp = repo / ".claude-plugin" / "marketplace.json"
-    if not mp.is_file():
-        return False
-    data = json.loads(mp.read_text(encoding="utf-8"))
-    plugins = data.get("plugins") or []
-    if not plugins or not isinstance(plugins[0], dict) or "version" not in plugins[0]:
-        return False
-    plugins[0]["version"] = target_version
-    mp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    return True
-
-
-def _sync_versions(repo: Path, target_version: Optional[str] = None) -> Dict[str, Any]:
-    versions = _read_versions(repo)
-    if not target_version:
-        unique = sorted(set(versions.values()))
-        return {"status": "pass" if len(unique) <= 1 else "fail", "versions": versions, "in_sync": len(unique) <= 1, "unique_versions": unique}
-    if not SEMVER_RE.match(target_version):
-        return {"status": "error", "error": f"Invalid SemVer: `{target_version}`"}
-
-    updated: List[str] = []
-    for rel in MANIFEST_CANDIDATES:
-        fpath = repo / rel
-        if fpath.is_file():
-            data = json.loads(fpath.read_text(encoding="utf-8"))
-            if "version" in data:
-                data["version"] = target_version
-                fpath.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-                updated.append(rel)
-    if _write_marketplace_version(repo, target_version):
-        updated.append(".claude-plugin/marketplace.json")
-    init_py = repo / "server" / "__init__.py"
-    if init_py.is_file():
-        txt = init_py.read_text(encoding="utf-8")
-        new_txt = re.sub(r'(?m)^VERSION\s*=\s*"[^"]+"', f'VERSION = "{target_version}"', txt)
-        if new_txt != txt:
-            init_py.write_text(new_txt, encoding="utf-8")
-            updated.append("server/__init__.py")
-    return {"status": "pass", "target_version": target_version, "updated": updated, "versions": _read_versions(repo)}
+def _version_check(result: dict) -> Dict[str, Any]:
+    detail = "No static release versions declared"
+    if result.get("error"):
+        detail = result["error"]
+    elif result["versions"]:
+        label = "Synced" if result["in_sync"] else "Mismatched"
+        detail = f"{label} versions: {result['versions']}"
+    return {"name": "semver_sync", "pass": result["in_sync"], "detail": detail}
 
 
 def _classify_commit_line(line: str) -> str:
@@ -199,7 +117,7 @@ def _preflight(repo: Path, data_dir: Optional[Path], require_clean_git: bool = T
     has_docs = all(((repo / "README.md").is_file(), (repo / "LICENSE").is_file() or (repo / "LICENSE.md").is_file(), (repo / "CHANGELOG.md").is_file()))
     checks = [
         _git_check(repo, head, require_clean_git),
-        {"name": "semver_sync", "pass": versions["in_sync"], "detail": f"Synced versions: {versions['versions']}" if versions["in_sync"] else f"Mismatched versions: {versions['versions']}"},
+        _version_check(versions),
         _receipt_check("quality", receipts, head),
         _receipt_check("security", receipts, head),
         _receipt_check("uat", receipts, head),

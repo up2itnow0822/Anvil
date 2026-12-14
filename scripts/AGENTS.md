@@ -13,6 +13,7 @@ This directory owns install targets, platform shims and archive contents. The re
 - Keep staging directories and previous workspace installations out of the copied bundle.
 - Resolve Python with a minimal PATH. Keep launcher diagnostics off protocol stdout.
 - Keep runtime dependencies of each bundled entry point executable after extraction.
+- Build distribution archives only when the three host manifests, Anvil's local Claude marketplace entry, and the runtime source declare the same valid version as the loaded builder.
 - On Windows, use the resolved Python executable for MCP and the host's native shell for hooks. Keep installed paths independent of the working directory and write rewritten JSON as UTF-8 without a BOM.
 - Keep Windows upgrade validation in the staging directory. Run `run-cli.cmd`, `run-hook.cmd`, and `run-mcp.cmd` through their shared `run-python.cmd` launcher.
 

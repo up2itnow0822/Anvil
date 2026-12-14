@@ -12,11 +12,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 class TestMCPProtocol(unittest.TestCase):
     def _run_mcp(self, messages: list, data_dir: Path) -> tuple:
+        home = data_dir.parent / "home"
+        home.mkdir(exist_ok=True)
         env = {
-            "HOME": str(Path.home()),
+            "HOME": str(home),
             "PATH": "/usr/bin:/bin",
             "PLUGIN_ROOT": str(REPO_ROOT),
             "PLUGIN_DATA": str(data_dir),
+            "PYTHONDONTWRITEBYTECODE": "1",
         }
         payload = "\n".join(json.dumps(m) for m in messages) + "\n"
         proc = subprocess.run(
@@ -81,6 +84,43 @@ class TestMCPProtocol(unittest.TestCase):
             code, responses, _ = self._run_mcp(msgs, Path(td) / "data")
             self.assertEqual(code, 0)
             self.assertEqual(responses[0]["error"]["code"], -32602)
+
+    def test_ship_version_sync_reports_drift_and_updates_json_and_toml(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = root / "plugin.json"
+            manifest.write_text('{"name":"sample","version":"1.0.0"}\n', encoding="utf-8")
+            project = root / "pyproject.toml"
+            project.write_text('[project]\nname = "sample"\nversion = \'1.0.1\' # keep\n', encoding="utf-8")
+            params = {"name": "anvil_ship", "arguments": {"action": "version_sync", "cwd": str(root)}}
+            requests = []
+            for request_id, opts in enumerate(({"version": "02.0.0"}, {}, {"version": "2.0.0"}, {}), start=1):
+                requests.append({
+                    "jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                    "params": dict(params, arguments=dict(params["arguments"], **opts)),
+                })
+            code, responses, stderr = self._run_mcp(requests, root / "data")
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual([response["id"] for response in responses], [1, 2, 3, 4])
+            invalid, drift, changed, verified = (response["result"] for response in responses)
+
+            self.assertIs(invalid["isError"], True)
+            self.assertIn("SemVer", invalid["structuredContent"]["error"])
+            self.assertIs(drift["isError"], False)
+            drift_details = drift["structuredContent"]
+            self.assertEqual(drift_details["status"], "fail")
+            self.assertIs(drift_details["in_sync"], False)
+            self.assertEqual(drift_details["versions"], {"plugin.json": "1.0.0", "pyproject.toml": "1.0.1"})
+
+            for response in (changed, verified):
+                self.assertIs(response["isError"], False)
+                result = response["structuredContent"]
+                self.assertEqual(result["status"], "pass", result)
+                self.assertIs(result["in_sync"], True)
+                self.assertEqual(result["versions"], {"plugin.json": "2.0.0", "pyproject.toml": "2.0.0"})
+            self.assertCountEqual(changed["structuredContent"]["updated"], ["plugin.json", "pyproject.toml"])
+            self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["version"], "2.0.0")
+            self.assertIn("version = '2.0.0' # keep", project.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

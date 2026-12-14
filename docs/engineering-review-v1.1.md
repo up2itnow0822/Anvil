@@ -22,11 +22,16 @@ P1 means data loss, an unusable install or a false release decision. P2 means a 
 | P2 | Claude SessionStart returned an empty object after consuming a handoff. Long handoffs lost their final instruction. | [Hook tests](../tests/test_hooks_contract.py) check the actual payload, including the tail, one-time delivery, and preservation for unsupported hosts. |
 | P2 | The ChatGPT archive included a CLI that exited 1 because its launcher was missing. | [Archive tests](../tests/test_dist_packaging.py) restore recorded executable modes and run the packaged CLI in both OpenAI bundles. |
 
+## Follow-up repair
+
+**P2 · Version updates reported false success.** On the reviewed revision, a fixture with `plugin.json` and a static `[project]` version in `pyproject.toml` both at 1.0.0 returned pass from `ship version_sync --set-version 1.1.0` after updating only JSON. A second read-only check failed.
+
+The read-only check and setter now use the same [static declarations](../README.md#release-versions). The setter validates before writing, verifies from disk, and attempts to undo completed writes after a write or verification failure. Process interruption and concurrent edits can leave a partial update. Anvil's archive builder checks required manifests against the loaded runtime before writing archives. [Regression tests](../tests/test_version_sync.py) · [Archive tests](../tests/test_dist_packaging.py)
+
 ## Remaining findings
 
-1. **P2 · Version updates can give a false success.** In a fixture with `plugin.json` and a static `[project]` version in `pyproject.toml` both at 1.0.0, `ship version_sync --set-version 1.1.0` updated only JSON and returned pass. A second read-only check failed. [The setter](../server/engines/ship_engine.py) needs a validated edit plan and a post-write equality check. Until then update the TOML separately and rerun the read-only check.
-2. **P2 · The CLI covers fewer inputs than MCP.** The [parser](../server/cli.py) rejected estimated lines and UAT journey lists. A small task with a 350-line estimate classified as Full through MCP and Tiny without that input. Use MCP for structured inputs. A shared schema and contract tests would prevent further drift.
-3. **P2 · Some bundle diagnostics assume a full Antigravity checkout.** The [doctor](../server/engines/doctor.py) expects root files omitted by design in other distributions. The Codex archive's relative MCP launcher worked from its extracted root and exited 127 from an unrelated directory. Test the working directory chosen by a live host before drawing a conclusion about host support. Split common runtime checks from checks specific to a distribution.
+1. **P2 · The CLI covers fewer inputs than MCP.** The [parser](../server/cli.py) rejected estimated lines and UAT journey lists. A small task with a 350-line estimate classified as Full through MCP and Tiny without that input. Use MCP for structured inputs. A shared schema and contract tests would prevent further drift.
+2. **P2 · Some bundle diagnostics assume a full Antigravity checkout.** The [doctor](../server/engines/doctor.py) expects root files omitted by design in other distributions. The Codex archive's relative MCP launcher worked from its extracted root and exited 127 from an unrelated directory. Test the working directory chosen by a live host before drawing a conclusion about host support. Split common runtime checks from checks specific to a distribution.
 
 ## How to verify
 

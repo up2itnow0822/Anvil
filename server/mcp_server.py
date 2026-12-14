@@ -92,7 +92,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
             "properties": {
                 "action": {"type": "string", "enum": ["preflight", "version_sync", "changelog", "clean_room_smoke"]},
                 "cwd": {"type": "string"},
-                "version": {"type": "string"},
+                "version": {"type": "string", "description": "Set and verify static SemVer declarations with version_sync. Omit for a read-only check."},
                 "since": {"type": "string"},
                 "smoke_command": {"type": "array", "items": {"type": "string"}},
                 "require_clean_git": {"type": "boolean"},

@@ -190,6 +190,71 @@ class TestUploadReadyBundles(unittest.TestCase):
             self.assertEqual(mcp_cfg["mcpServers"]["anvil"]["command"], "sh")
             self.assertEqual(mcp_cfg["mcpServers"]["anvil"]["type"], "stdio")
 
+    def test_build_rejects_inconsistent_manifests_before_writing(self) -> None:
+        mod = _load_build_module()
+        fixtures = {
+            ".cursor-plugin/plugin.json": None,
+            ".claude-plugin/marketplace.json": b"{",
+            ".claude-plugin/plugin.json": b'{"name":"anvil","version":"0.0.0"}',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = _copy_build_source(root / "checkout")
+            output = root / "existing output"
+            output.mkdir()
+            marker = output / "SHA256SUMS.txt"
+            marker.write_bytes(b"previous release checksums\n")
+            for relative, replacement in fixtures.items():
+                with self.subTest(manifest=relative):
+                    path = source / relative
+                    original = path.read_bytes()
+                    if replacement is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(replacement)
+                    outcome = _run_in_checkout(source, "scripts/build-dist.py", "--out-dir", str(output))
+                    result = json.loads(outcome.stdout)
+                    self.assertNotEqual(outcome.returncode, 0, outcome.stdout)
+                    self.assertEqual(result["status"], "error")
+                    self.assertIn(relative, json.dumps(result), outcome.stderr)
+                    self.assertEqual(list(output.iterdir()), [marker])
+                    self.assertEqual(marker.read_bytes(), b"previous release checksums\n")
+                    path.write_bytes(original)
+            self.assertEqual(mod.build_all(source, output)["status"], "pass")
+
+    def test_bumped_source_requires_matching_builder_and_packages_new_version(self) -> None:
+        target = "37.8.4"
+        mod = _load_build_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = _copy_build_source(root / "checkout")
+            (source / "pyproject.toml").write_text(f'[project]\nversion = "{VERSION}"\n', encoding="utf-8")
+            output = root / "new release"
+            bumped = _run_in_checkout(source, "-m", "server.cli", "ship", "version_sync", "--set-version", target)
+            self.assertEqual(bumped.returncode, 0, bumped.stdout + bumped.stderr)
+            self.assertEqual(json.loads(bumped.stdout)["versions"]["pyproject.toml"], target)
+            rejected = mod.build_all(source, output)
+            self.assertEqual(rejected["status"], "error", rejected)
+            self.assertIn("loaded runtime version", rejected["error"])
+            self.assertFalse(output.exists())
+
+            built = _run_in_checkout(source, "scripts/build-dist.py", "--out-dir", str(output))
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            report = json.loads(built.stdout)
+            self.assertEqual(report["version"], target)
+            self.assertEqual(len(report["artifacts"]), 5)
+            self.assertTrue(all(f"-v{target}." in item["name"] for item in report["artifacts"]))
+            for artifact, manifest in (
+                ("claude-plugin", ".claude-plugin/plugin.json"),
+                ("chatgpt-plugin", "plugin.json"),
+                ("codex-mcp-plugin", ".codex-plugin/plugin.json"),
+            ):
+                with zipfile.ZipFile(output / f"anvil-{artifact}-v{target}.zip") as archive:
+                    self.assertEqual(json.loads(archive.read(manifest))["version"], target)
+                    if artifact == "claude-plugin":
+                        marketplace = json.loads(archive.read(".claude-plugin/marketplace.json"))
+                        self.assertEqual(marketplace["plugins"][0]["version"], target)
+
     def test_build_and_validate_claude_and_chatgpt_archives(self) -> None:
         mod = _load_build_module()
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,6 +276,25 @@ class TestUploadReadyBundles(unittest.TestCase):
                 out_dir / f"anvil-chatgpt-plugin-v{VERSION}.zip",
                 out_dir / f"anvil-codex-mcp-plugin-v{VERSION}.zip",
             )
+
+
+def _copy_build_source(target: Path) -> Path:
+    return shutil.copytree(REPO_ROOT, target, ignore=shutil.ignore_patterns(".git", "__pycache__", "dist", "uat"))
+
+
+def _run_in_checkout(source: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    home = source.parent / "home"
+    home.mkdir(exist_ok=True)
+    env = {
+        "HOME": str(home),
+        "PATH": os.environ.get("PATH", os.defpath),
+        "ANVIL_DATA_DIR": str(source.parent / "plugin-data"),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    return subprocess.run(
+        [sys.executable, "-B", *args], cwd=source, env=env, capture_output=True, text=True, timeout=20,
+    )
 
 
 if __name__ == "__main__":
