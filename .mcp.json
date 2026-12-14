@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "anvil": {
+      "command": "/bin/sh",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/run-mcp.sh",
+        "--data-dir",
+        "${CLAUDE_PLUGIN_DATA}"
+      ]
+    }
+  }
+}

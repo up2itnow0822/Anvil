@@ -1,0 +1,17 @@
+{
+  "name": "anvil",
+  "version": "1.1.0",
+  "description": "Full-lifecycle engineering plugin: Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with deterministic quality, OWASP security, and release gates.",
+  "author": {
+    "name": "Bill Wilson",
+    "url": "https://github.com/up2itnow0822"
+  },
+  "repository": "https://github.com/up2itnow0822/Anvil",
+  "license": "Apache-2.0",
+  "agents": [
+    "./platform/claude/agents/anvil-code-critic.md",
+    "./platform/claude/agents/anvil-security-auditor.md",
+    "./platform/claude/agents/anvil-scout.md"
+  ],
+  "hooks": "./hooks/hooks.json"
+}

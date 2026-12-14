@@ -1,0 +1,316 @@
+"""Mechanically evidence-enforced black-box UAT ledger, HTTP/CLI capture, and EARS traceability."""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from ..common import (
+    atomic_write_text,
+    git_head_sha,
+    iter_source_files,
+    resolve_repo_root,
+    run_proc,
+    scrub_secrets,
+    sha256_file,
+)
+from ..state_db import StateDB
+
+REQ_ID_RE = re.compile(r"\bREQ-[A-Z0-9_-]+\b")
+
+
+def _uat_dir(repo: Path) -> Path:
+    return repo / "uat"
+
+
+def _ledger_path(repo: Path) -> Path:
+    return _uat_dir(repo) / "ledger.json"
+
+
+def _load_ledger(repo: Path) -> Dict[str, Any]:
+    lp = _ledger_path(repo)
+    if not lp.is_file():
+        return {}
+    try:
+        return json.loads(lp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_ledger(repo: Path, ledger: Dict[str, Any]) -> None:
+    atomic_write_text(_ledger_path(repo), json.dumps(ledger, indent=2, sort_keys=True) + "\n")
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48] or "item"
+
+
+def _init_uat(repo: Path, title: str, journeys: List[str]) -> Dict[str, Any]:
+    (_uat_dir(repo) / "evidence").mkdir(parents=True, exist_ok=True)
+    ledger = {
+        "schema": "anvil.uat.v1",
+        "title": title or repo.name,
+        "head_sha": git_head_sha(repo),
+        "created_at": time.time(),
+        "last_fix_at": 0.0,
+        "journeys": journeys or ["core-end-to-end"],
+        "checks": [],
+        "fixes": [],
+    }
+    _save_ledger(repo, ledger)
+    return {"status": "ok", "ledger_path": str(_ledger_path(repo)), "head_sha": ledger["head_sha"]}
+
+
+def _capture_cli(repo: Path, name: str, command: List[str], timeout: int = 30) -> Dict[str, Any]:
+    if not command:
+        return {"status": "error", "error": "command list is required for capture_cli"}
+    ev_dir = _uat_dir(repo) / "evidence"
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+    code, out, err = run_proc(command, cwd=repo, timeout=timeout)
+    ms = int((time.monotonic() - t0) * 1000)
+
+    ev_path = ev_dir / f"cli-{_slug(name)}-{int(time.time() * 1000)}.txt"
+    content = (
+        f"COMMAND: {' '.join(command)}\nEXIT_CODE: {code}\nDURATION_MS: {ms}\n"
+        f"HEAD_SHA: {git_head_sha(repo)}\n--- STDOUT ---\n{scrub_secrets(out)}\n"
+        f"--- STDERR ---\n{scrub_secrets(err)}\n"
+    )
+    atomic_write_text(ev_path, content)
+    return {
+        "status": "ok",
+        "exit_code": code,
+        "duration_ms": ms,
+        "evidence_path": str(ev_path.relative_to(repo)),
+        "sha256": sha256_file(ev_path),
+        "stdout_preview": scrub_secrets(out)[:400],
+    }
+
+
+def _execute_http_req(parsed: urllib.parse.SplitResult, opts: Dict[str, Any]) -> Tuple[int, Dict[str, str], str, str]:
+    path_q = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    body = opts.get("body")
+    req_data = body.encode("utf-8") if isinstance(body, str) else None
+    timeout = int(opts.get("timeout", 15))
+    conn: Optional[http.client.HTTPConnection] = None
+    try:
+        cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+        default_port = 443 if parsed.scheme == "https" else 80
+        conn = cls(parsed.hostname or "localhost", parsed.port or default_port, timeout=timeout)
+        conn.request(str(opts.get("method", "GET")).upper(), path_q, body=req_data, headers=opts.get("headers") or {})
+        resp = conn.getresponse()
+        return int(resp.status), dict(resp.getheaders()), resp.read(65536).decode("utf-8", errors="replace"), ""
+    except (OSError, http.client.HTTPException) as exc:
+        return 0, {}, "", str(exc)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _capture_http(repo: Path, name: str, url: str, opts: Dict[str, Any]) -> Dict[str, Any]:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return {"status": "error", "error": "url must be a valid http:// or https:// URL"}
+    ev_dir = _uat_dir(repo) / "evidence"
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+    http_status, resp_headers, resp_body, err_msg = _execute_http_req(parsed, opts)
+    ms = int((time.monotonic() - t0) * 1000)
+
+    ev_path = ev_dir / f"http-{_slug(name)}-{int(time.time() * 1000)}.json"
+    record = {
+        "method": str(opts.get("method", "GET")).upper(),
+        "url": url,
+        "http_status": http_status,
+        "duration_ms": ms,
+        "head_sha": git_head_sha(repo),
+        "headers": resp_headers,
+        "body": scrub_secrets(resp_body),
+        "error": err_msg,
+    }
+    atomic_write_text(ev_path, json.dumps(record, indent=2, sort_keys=True) + "\n")
+    return {
+        "status": "ok" if not err_msg else "error",
+        "http_status": http_status,
+        "duration_ms": ms,
+        "evidence_path": str(ev_path.relative_to(repo)),
+        "sha256": sha256_file(ev_path),
+        "body_preview": scrub_secrets(resp_body)[:400],
+    }
+
+
+def _check_pass_freshness(ledger: Dict[str, Any], check_id: str, ev_full: Path, ev_hash: str, ev_path: str) -> Optional[str]:
+    last_fix = float(ledger.get("last_fix_at", 0.0))
+    if last_fix > 0 and ev_full.stat().st_mtime < last_fix:
+        return f"Refused: evidence `{ev_path}` predates the latest fix; capture fresh evidence."
+    prior_fails = {c.get("evidence_sha256") for c in ledger.get("checks", []) if c.get("id") == check_id and c.get("outcome") == "FAIL"}
+    if ev_hash in prior_fails:
+        return f"Refused: check `{check_id}` cannot PASS reusing a prior FAIL evidence hash."
+    return None
+
+
+def _validate_evidence_file(repo: Path, ledger: Dict[str, Any], check_id: str, outcome: str, evidence_path: str) -> Tuple[Optional[str], Optional[str]]:
+    if not evidence_path or Path(evidence_path).is_absolute():
+        return None, "Refused: evidence_path must be a relative path inside `uat/`."
+    uat_root = _uat_dir(repo).resolve()
+    ev_full = (repo / evidence_path).resolve()
+    if not str(ev_full).startswith(str(uat_root) + os.sep):
+        return None, f"Refused: evidence `{evidence_path}` escapes `uat/` boundary."
+    if not ev_full.is_file() or ev_full.stat().st_size == 0:
+        return None, f"Refused: evidence file `{evidence_path}` is missing or empty."
+    ev_hash = sha256_file(ev_full)
+    if outcome == "PASS":
+        err = _check_pass_freshness(ledger, check_id, ev_full, ev_hash, evidence_path)
+        if err:
+            return None, err
+    return ev_hash, None
+
+
+def _record_check(repo: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
+    ledger = _load_ledger(repo)
+    if not ledger:
+        return {"status": "error", "error": "UAT ledger not initialized. Run action='init' first."}
+    outcome = str(opts.get("outcome", "FAIL")).strip().upper()
+    if outcome not in ("PASS", "FAIL", "BLOCKED"):
+        return {"status": "error", "error": "outcome must be PASS, FAIL, or BLOCKED"}
+    check_id = str(opts.get("check_id", ""))
+    ev_path = str(opts.get("evidence_path", ""))
+    ev_hash, err = _validate_evidence_file(repo, ledger, check_id, outcome, ev_path)
+    if err or not ev_hash:
+        return {"status": "error", "error": err or "Invalid evidence."}
+
+    entry = {
+        "id": check_id,
+        "journey": str(opts.get("journey", "default")) or "default",
+        "outcome": outcome,
+        "evidence_path": ev_path,
+        "evidence_sha256": ev_hash,
+        "summary": str(opts.get("summary", "")),
+        "req_ids": opts.get("req_ids") or [],
+        "head_sha": git_head_sha(repo),
+        "recorded_at": time.time(),
+    }
+    ledger.setdefault("checks", []).append(entry)
+    _save_ledger(repo, ledger)
+    return {"status": "ok", "check": entry}
+
+
+def _record_fix(repo: Path, check_id: str, description: str) -> Dict[str, Any]:
+    ledger = _load_ledger(repo)
+    if not ledger:
+        return {"status": "error", "error": "UAT ledger not initialized."}
+    now = time.time()
+    ledger["last_fix_at"] = now
+    ledger.setdefault("fixes", []).append({"check_id": check_id, "description": description, "head_sha": git_head_sha(repo), "recorded_at": now})
+    _save_ledger(repo, ledger)
+    return {"status": "ok", "last_fix_at": now}
+
+
+def _credit_passing_uat_reqs(repo: Path, reqs: List[str], covered: Dict[str, List[str]]) -> None:
+    latest: Dict[str, Dict[str, Any]] = {c["id"]: c for c in _load_ledger(repo).get("checks", [])}
+    for cid, chk in latest.items():
+        if chk.get("outcome") != "PASS":
+            continue
+        chk_reqs = set(chk.get("req_ids") or []) | set(REQ_ID_RE.findall(str(chk.get("summary", ""))))
+        for r in reqs:
+            if r in chk_reqs:
+                covered[r].append(f"uat:{cid}")
+
+
+def verify_ears_traceability(repo: Path, spec_path: str = "SPEC.md") -> Dict[str, Any]:
+    """Verify every REQ-* ID in SPEC.md maps to a test file or latest-PASS UAT check."""
+    spec_file = repo / spec_path
+    if not spec_file.is_file():
+        return {"status": "ok", "spec_found": False, "requirements": [], "uncovered": []}
+    reqs = sorted(set(REQ_ID_RE.findall(spec_file.read_text(encoding="utf-8", errors="ignore"))))
+    if not reqs:
+        return {"status": "ok", "spec_found": True, "requirements": [], "uncovered": []}
+
+    covered: Dict[str, List[str]] = {r: [] for r in reqs}
+    for fpath in iter_source_files(repo, (".py", ".js", ".ts", ".tsx", ".go", ".rs", ".sh")):
+        rel = str(fpath.relative_to(repo))
+        if rel == spec_path or "test" not in rel.lower():
+            continue
+        text = fpath.read_text(encoding="utf-8", errors="ignore")
+        for r in reqs:
+            if r in text:
+                covered[r].append(rel)
+    _credit_passing_uat_reqs(repo, reqs, covered)
+    uncovered = [r for r in reqs if not covered[r]]
+    return {"status": "fail" if uncovered else "pass", "spec_found": True, "requirements": reqs, "covered": covered, "uncovered": uncovered}
+
+
+def _render_uat_markdown(ledger: Dict[str, Any], latest: Dict[str, Dict[str, Any]], ears: Dict[str, Any], status: str, head: str) -> str:
+    passed = sum(1 for c in latest.values() if c["outcome"] == "PASS")
+    lines = [
+        f"# UAT Log: {ledger.get('title', 'Product')}", "",
+        f"- **Status:** `{status.upper()}`",
+        f"- **HEAD SHA:** `{head}`",
+        f"- **Checks Passed:** {passed}/{len(latest)}",
+        f"- **Fixes Applied:** {len(ledger.get('fixes', []))}", "",
+        "## Checks", "",
+        "| Check ID | Journey | Outcome | Evidence | SHA-256 (prefix) | Summary |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for cid, chk in sorted(latest.items()):
+        lines.append(f"| `{cid}` | {chk['journey']} | **{chk['outcome']}** | `{chk['evidence_path']}` | `{chk['evidence_sha256'][:12]}` | {chk['summary']} |")
+    if ears.get("requirements"):
+        lines.extend(["", "## EARS Requirement Traceability", f"- Requirements: {', '.join(ears['requirements'])}", f"- Uncovered: {', '.join(ears['uncovered']) or 'None'}"])
+    return "\n".join(lines) + "\n"
+
+
+def _evidence_valid(repo: Path, chk: Dict[str, Any]) -> bool:
+    ev_file = repo / chk["evidence_path"]
+    return ev_file.is_file() and sha256_file(ev_file) == chk["evidence_sha256"]
+
+
+def _finalize_uat(repo: Path, data_dir: Optional[Path]) -> Dict[str, Any]:
+    ledger = _load_ledger(repo)
+    latest = {c["id"]: c for c in ledger.get("checks", [])} if ledger else {}
+    if not latest:
+        return {"status": "fail", "error": "UAT ledger missing or has zero checks; Default-FAIL."}
+
+    failing = [f"{cid} ({c['outcome']})" for cid, c in latest.items() if c["outcome"] != "PASS"]
+    missing_ev = [cid for cid, c in latest.items() if not _evidence_valid(repo, c)]
+    ears = verify_ears_traceability(repo)
+    status = "pass" if (not failing and not missing_ev and ears.get("status") != "fail") else "fail"
+    head = git_head_sha(repo)
+
+    log_path = _uat_dir(repo) / "UAT-LOG.md"
+    atomic_write_text(log_path, _render_uat_markdown(ledger, latest, ears, status, head))
+    passed = len(latest) - len(failing)
+    summary = f"UAT {status.upper()}: {passed}/{len(latest)} checks passed"
+    payload = {
+        "status": status, "head_sha": head, "log_path": str(log_path.relative_to(repo)),
+        "checks_total": len(latest), "checks_passed": passed,
+        "failing": failing, "missing_evidence": missing_ev, "ears": ears, "summary": summary,
+    }
+    payload["receipt_digest"] = StateDB(data_dir).record_receipt(repo, "uat", status, summary, payload, head_sha=head)["digest"]
+    return payload
+
+
+def run_uat_tool(
+    action: str,
+    cwd: Optional[str] = None,
+    data_dir: Optional[Path] = None,
+    **kwargs: Any,
+) -> Dict[str, Any]:
+    repo = resolve_repo_root(cwd)
+    act = (action or "status").strip().lower()
+    dispatch = {
+        "init": lambda: _init_uat(repo, str(kwargs.get("title", repo.name)), kwargs.get("journeys") or []),
+        "capture_cli": lambda: _capture_cli(repo, str(kwargs.get("name", "cli")), [str(c) for c in (kwargs.get("command") or [])], int(kwargs.get("timeout", 30))),
+        "capture_http": lambda: _capture_http(repo, str(kwargs.get("name", "http")), str(kwargs.get("url", "")), kwargs),
+        "record_check": lambda: _record_check(repo, kwargs),
+        "record_fix": lambda: _record_fix(repo, str(kwargs.get("check_id", "")), str(kwargs.get("description", ""))),
+        "verify_ears": lambda: verify_ears_traceability(repo, str(kwargs.get("spec_path", "SPEC.md"))),
+        "finalize": lambda: _finalize_uat(repo, data_dir),
+        "status": lambda: (lambda lg: {"status": "ok", "initialized": bool(lg), "checks_recorded": len(lg.get("checks", [])), "fixes_recorded": len(lg.get("fixes", [])), "head_sha": git_head_sha(repo)})(_load_ledger(repo)),
+    }
+    fn = dispatch.get(act)
+    return fn() if fn else {"status": "error", "error": f"Unknown UAT action: {action}"}

@@ -1,0 +1,16 @@
+{
+  "name": "anvil-marketplace",
+  "description": "Self-hosted marketplace for Anvil, a full-lifecycle engineering plugin spanning Research, Plan, Build, Review, UAT, Ship, Market, and Maintain.",
+  "owner": {
+    "name": "Bill Wilson",
+    "url": "https://github.com/up2itnow0822"
+  },
+  "plugins": [
+    {
+      "name": "anvil",
+      "source": "./",
+      "description": "Full-lifecycle engineering plugin (Research -> Maintain) with deterministic quality, security, UAT, ship, and GTM code-truth gates.",
+      "version": "1.1.0"
+    }
+  ]
+}

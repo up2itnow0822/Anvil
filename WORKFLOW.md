@@ -1,0 +1,40 @@
+# Workflow: Build & Verify `anvil` v1.0 Full-Lifecycle Engineering Plugin
+**Status:** complete
+**Objective:** Build, install live, dogfood, and adversarially UAT-verify `anvil` — a zero-bloat Antigravity-first (cross-platform portable) 7-stage engineering plugin with 8 deterministic MCP/CLI tools and lifecycle hooks.
+
+## Phases
+### Phase 1: Parallel Discovery & Deep Research (Online + Internal) — done
+- [x] Track 1 (Online): Agent Workflow Plugins (`superpowers`, `gstack`, `compound-engineering`, `BMAD`, `GSD`, `spec-kit`, Anthropic official) — result: `docs/research-synthesis.md`
+- [x] Track 2 (Online): Harness Engineering, Benchmarks & Code Quality (`arXiv:2602.11988`, GitClear 2026, DeepMind/MIT `arXiv:2512.08296`, Hashline) — result: `docs/research-synthesis.md`
+- [x] Track 3 (Online): Security Hardening (OWASP 2025/2026 Agentic, Trail of Bits `fp-check`) & Black-Box UAT — result: `docs/research-synthesis.md`
+- [x] Track 4 (Online): Neglected Stages (Research, 1-Click Ship, Market/GTM Sync, Maintain/GC) — result: `docs/research-synthesis.md`
+- [x] Track 5 (Internal): Local Audit (`claude-meta`, `claude-plugins-official`, 3,785-entry Claude cache, 46 hidden `synced/` skills, Antigravity Marketplace) — result: `docs/research-synthesis.md`
+- [x] Track 6 (Online + Internal): Antigravity Native Specs (`agy 1.5.19`, minimal-PATH trap, NDJSON MCP, protojson hooks, cross-platform manifests) — result: `docs/research-synthesis.md`
+
+### Phase 2: Adversarial Verification & Conflict Resolution — done
+- [x] Verifier V1: Refuted 9 cross-track conflicts and locked 10 anti-bloat invariants — result: `docs/research-synthesis.md`
+
+### Phase 3: Modular Core Implementation — done
+- [x] Core foundation: `server/common.py`, `server/state_db.py`, `server/engines/shell_guard.py`, `server/engines/shell_git.py`, `server/engines/edit_guard.py`, `server/hook_engine.py` — result: 0/0/0 self-quality & security
+- [x] Deterministic analysis & lifecycle engines: `repo_map.py`, `quality.py`, `quality_ast.py`, `security.py`, `security_ast.py`, `uat_ledger.py`, `ship_engine.py`, `market_audit.py`, `doctor.py` — result: 0/0/0 self-quality & security
+- [x] Entrypoints & shims: `server/mcp_server.py`, `server/cli.py`, `bin/anvil`, `scripts/*.sh`, `scripts/*.cmd`, `scripts/install.sh`, `scripts/install.ps1` — result: verified under `env -i` minimal-PATH (`6 ms` `PreInvocation`)
+- [x] Plugin manifests, `<3.5 KB` `rules/AGENTS.md`, SVG logo, 11 skills, 3 Antigravity critics, and Claude/Cursor platform adapters — result: `agy plugin validate` + `claude plugin validate` green
+
+### Phase 4: Zero-Mock Testing, Live Install, Full-Lifecycle UAT & Adversarial Audit — done
+- [x] Automated zero-mock test suite (`20/20`) passing on Python 3.14.6 (`-W error::ResourceWarning`) AND `/usr/bin/python3` 3.9.6 — result: `tests/`
+- [x] Independent Adversarial Auditor (conversation `96ae58df`) surfaced 11 real defects; all 11 fixed and locked with regression tests — result: `GOAL.md` Review log
+- [x] Live Antigravity install (`~/.gemini/config/plugins/anvil`) + `lsrpc GetAllPlugins` + `agy plugin list` + `anvil doctor` PASS — result: `uat/UAT-LOG.md`
+- [x] Full 7-stage standalone product UAT + 7/7 `REQ-001`..`REQ-007` UAT ledger + clean-tree `ship preflight` (6/6 PASS) — result: `uat/UAT-LOG.md`
+
+## Verified Findings
+- No single existing plugin covers all 7 stages with deterministic quality/security/UAT/GTM gates; `anvil` unifies the best proven patterns in a `<2.4 KB` always-on rule footprint with 8 pure Python 3.9+ stdlib tools.
+- All 11 adversarial audit findings were resolved and verified: PascalCase `call_mcp_tool`, shell exfil/subshell/rm/git guards, `2>&1` non-false-positive, full live-plugin self-protection, `--upgrade --doctor`, Windows valid JSON rewrite, Cursor bare shell payload, unified SQLite path, 0/0/0 self-quality, UAT containment & PASS-only EARS, and 6 ms `PreInvocation`.
+
+## Rejected / Unverified
+- Rejected `hash_edit` MCP tool (collides with native `edit_file`).
+- Rejected 18-file `.lifecycle/` sprawl (replaced by repo anchors + SQLite WAL/FTS5).
+- Rejected WireMock/DTU mocks-by-default (violates zero-mocks invariant).
+- Rejected installing `Superpowers` or `gstack` alongside `anvil` (skill/hook/state collision).
+
+## Blockers
+*(none)*

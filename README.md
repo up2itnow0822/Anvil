@@ -1,0 +1,79 @@
+# Anvil
+
+**Full-lifecycle engineering plugin (`v1.1.0`) for Antigravity, Claude Code, Cursor, and Codex.**
+
+Anvil unifies all 7 product engineering stages—**Research → Plan → Build → Review & UAT → Ship → Market → Maintain**—behind a zero-dependency Python 3.9+ stdlib MCP/CLI toolbelt, fast deterministic lifecycle hooks, and strict anti-bloat invariants.
+
+## One-Click Install & Verify
+
+```sh
+./scripts/install.sh --install --doctor
+```
+
+Upgrade in place (atomically swaps files, preserves persistent SQLite state, and refreshes Antigravity's running MCP server):
+
+```sh
+./scripts/install.sh --upgrade --doctor
+```
+
+Check version status or uninstall cleanly:
+
+```sh
+./scripts/install.sh --check
+./scripts/install.sh --uninstall
+```
+
+Cross-platform targets (`antigravity` default, plus `workspace`, `claude`, `cursor`, `codex`):
+
+```sh
+./scripts/install.sh --install --target claude
+```
+
+Or in Claude Code (2.1.275+) directly from the marketplace repo:
+
+```text
+/plugin install anvil --marketplace up2itnow0822/Anvil
+```
+
+Windows (PowerShell):
+
+```powershell
+.\scripts\install.ps1 -Action install -Target antigravity
+.\scripts\install.ps1 -Action doctor -Target antigravity
+```
+
+## What Makes Anvil Different
+
+| Capability | Deterministic Mechanism |
+| --- | --- |
+| **Zero Context Bloat** | Always-on `rules/AGENTS.md` strictly `<= 80` lines / `<= 3,500` bytes; 11 progressive-disclosure skills; 8 coarse-grained MCP tools (3 eager, 5 lazy, zero `variables`). |
+| **Adaptive 3-Track Sizing** | Auto-classifies work into `Tiny` (`<=2` files, `<=50` LOC — zero extra docs), `Standard`, or `Full` (all 7 stages). |
+| **Concise, Modifiable Code** | `anvil_quality` runs Boy-Scout diff-ratcheted LOC, cyclomatic complexity, nesting, param-count, Rabin-Karp clone, import-cycle, net-new mock, and DOX `AGENTS.md` drift checks (auto-merging `ruff` when installed). |
+| **Hardened Security** | `PreToolUse` shell tokenizer blocks destructive `rm`, force/main pushes, bad `gh pr merge` flags, obfuscated pipe-to-shell/exfil, hook tampering, net-new mocks, and secret leaks (`force_ask` on one-way doors). `anvil_security` audits OWASP AST sinks, prefix+entropy secrets, supply-chain pinning/slopsquatting, and OWASP Agentic MCP/skill poisoning (auto-merging `bandit`/`shellcheck`). |
+| **Evidence-Enforced UAT** | `anvil_uat` mechanically refuses `PASS` checks lacking fresh, non-empty, post-fix CLI/HTTP evidence files and checks EARS `REQ-*` traceability before writing `uat/UAT-LOG.md` and a `HEAD`-pinned receipt. |
+| **Clean-Room Ship & Upgrades** | `anvil_ship` verifies `HEAD`-pinned quality/security/UAT receipts, SemVer manifest parity, changelog generation, and isolated temp-dir clean-room install+doctor smoke tests. |
+| **Code-Truth Marketing** | `anvil_market` mechanically verifies `README.md`, `.agents/product-marketing.md`, and `llms.txt` claims, CLI flags, version numbers, links, SEO/AEO/GEO tags, and analytics instrumentation against actual code. |
+| **Compounding Maintenance** | Out-of-repo SQLite WAL + FTS5 store (`$PLUGIN_DATA/state.sqlite`) retains `HEAD`-pinned receipts, secret-scrubbed context-relay handoffs, 3-strike doom-loop telemetry, `docs/solutions/` search, and Stage 6/7 → Stage 1 feedback. |
+
+## Architecture & CLI
+
+Every MCP tool has a 1:1 standalone CLI mirror via `./bin/anvil`:
+
+```sh
+./bin/anvil map
+./bin/anvil quality --scope diff
+./bin/anvil security
+./bin/anvil uat status
+./bin/anvil ship preflight
+./bin/anvil market audit
+./bin/anvil state classify --task "Build new API endpoint"
+./bin/anvil doctor
+```
+
+## Components
+
+- **Rules:** [rules/AGENTS.md](rules/AGENTS.md)
+- **8 MCP Tools:** `anvil_map`, `anvil_quality`, `anvil_security` (eager) + `anvil_uat`, `anvil_ship`, `anvil_market`, `anvil_state`, `anvil_doctor` (lazy)
+- **11 Shared Skills:** `anvil-research`, `anvil-plan`, `anvil-build`, `anvil-review`, `anvil-uat`, `anvil-ship`, `anvil-market`, `anvil-maintain`, `anvil-ue`, `anvil-relay`, `anvil-doctor`
+- **3 Independent Critics:** `anvil-code-critic`, `anvil-security-auditor`, `anvil-scout`
+- **Documentation:** [AGENTS.md](AGENTS.md), [CHANGELOG.md](CHANGELOG.md), [docs/research-synthesis.md](docs/research-synthesis.md), [LICENSE](LICENSE)

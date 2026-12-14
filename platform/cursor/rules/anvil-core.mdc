@@ -1,0 +1,7 @@
+---
+description: Anvil core operating discipline (Adaptive 3-Track Sizing, Default-FAIL evidence, Boy-Scout ratchet, zero-mocks)
+alwaysApply: true
+---
+
+Use Anvil's Adaptive 3-Track Sizing (`Tiny` / `Standard` / `Full`) before coding.
+Run `anvil_quality` and `anvil_security` before reporting completion; test against real implementations rather than net-new mocks; stop and shift to root-cause debugging after 3 identical failures; require explicit confirmation on irreversible one-way doors (production deploys, package publishes, external sends/money, credential widening).

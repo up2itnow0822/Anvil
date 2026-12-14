@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "core": {
+      "command": "/bin/sh",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/run-mcp.sh",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ],
+      "timeoutSeconds": 180,
+      "tools": {
+        "anvil_map": {
+          "eager": true
+        },
+        "anvil_quality": {
+          "eager": true
+        },
+        "anvil_security": {
+          "eager": true
+        }
+      }
+    }
+  }
+}
