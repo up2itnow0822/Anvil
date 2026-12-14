@@ -20,22 +20,21 @@ QUALITY_EXTS = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go", ".rs")
 
 
 def _parse_diff_status(out: str, changed: Set[str], created: Set[str]) -> None:
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        changed.add(parts[-1])
-        if parts[0].startswith("A"):
-            created.add(parts[-1])
+    # --no-renames gives a fixed pair of NUL-terminated fields per change.
+    fields = iter(out.split("\0"))
+    for status, rel in zip(fields, fields):
+        changed.add(rel)
+        if status == "A":
+            created.add(rel)
 
 
 def _parse_porcelain_status(out: str, changed: Set[str], created: Set[str]) -> None:
-    for line in out.splitlines():
+    for line in out.split("\0"):
         if len(line) < 4:
             continue
-        rel = line[3:].strip().split(" -> ")[-1].strip()
+        rel = line[3:]
         changed.add(rel)
-        if line[:2] in ("??", "A ", "AM"):
+        if line[:2] == "??" or line[0] == "A":
             created.add(rel)
 
 
@@ -43,10 +42,10 @@ def _git_changed_info(repo: Path, base_ref: Optional[str] = None) -> Tuple[Set[s
     changed: Set[str] = set()
     created: Set[str] = set()
     if base_ref:
-        code, out, _ = run_proc(["git", "diff", "--name-status", f"{base_ref}...HEAD"], cwd=repo, timeout=8)
+        code, out, _ = run_proc(["git", "diff", "--name-status", "-z", "--no-renames", f"{base_ref}...HEAD", "--"], cwd=repo, timeout=8)
         if code == 0:
             _parse_diff_status(out, changed, created)
-    code, out, _ = run_proc(["git", "status", "--porcelain"], cwd=repo, timeout=8)
+    code, out, _ = run_proc(["git", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], cwd=repo, timeout=8)
     if code == 0:
         _parse_porcelain_status(out, changed, created)
     return changed, created
@@ -160,13 +159,13 @@ def run_quality_check(
     all_files = iter_source_files(repo, QUALITY_EXTS)
     changed_set, created_set = _git_changed_info(repo, base_ref)
     use_diff = scope == "diff" and bool(changed_set)
-    target_files = [f for f in all_files if str(f.relative_to(repo)) in changed_set] if use_diff else all_files
+    target_files = [f for f in all_files if f.relative_to(repo).as_posix() in changed_set] if use_diff else all_files
 
     blocking: List[Dict[str, Any]] = []
     legacy_debt: List[Dict[str, Any]] = []
     file_texts: List[Tuple[str, str]] = []
     for fpath in target_files:
-        ft, f_block, f_debt = _evaluate_file(repo, fpath, (not use_diff) or (str(fpath.relative_to(repo)) in created_set), base_ref, cfg)
+        ft, f_block, f_debt = _evaluate_file(repo, fpath, (not use_diff) or (fpath.relative_to(repo).as_posix() in created_set), base_ref, cfg)
         if ft:
             file_texts.append(ft)
         blocking.extend(f_block)

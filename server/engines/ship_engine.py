@@ -10,8 +10,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..common import IGNORE_DIRS, git_branch, git_dirty_files, git_head_sha, resolve_repo_root, run_proc
+from ..common import IGNORE_DIRS, git_branch, git_head_sha, resolve_repo_root, run_proc
 from ..state_db import StateDB
+from .uat_ledger import receipt_matches_ledger
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$")
 
@@ -160,27 +161,26 @@ def _clean_room_smoke(repo: Path, smoke_command: Optional[List[str]] = None, tim
         shutil.rmtree(staging, ignore_errors=True)
 
 
-DOC_ONLY_PREFIXES = ("uat/", "GOAL.md", "WORKFLOW.md", "CHANGELOG.md")
-
-
 def _latest_valid_uat_receipt(repo: Path, db: StateDB, head: str) -> Optional[Dict[str, Any]]:
     with db._connect() as conn:
         row = conn.execute(
-            "SELECT stage, status, digest, summary, head_sha, created_at FROM receipts WHERE repo_root = ? AND stage = 'uat' ORDER BY created_at DESC LIMIT 1",
+            "SELECT status, digest, head_sha, payload_json FROM receipts "
+            "WHERE repo_root = ? AND stage = 'uat' ORDER BY created_at DESC, id DESC LIMIT 1",
             (str(repo),),
         ).fetchone()
     if not row or row["status"] != "pass":
         return None
-    rec = dict(row)
-    if rec["head_sha"] == head:
-        return rec
-    code, out, _ = run_proc(["git", "diff", "--name-only", f"{rec['head_sha']}..{head}"], cwd=repo, timeout=5)
-    if code != 0:
-        return None
-    changed = [ln.strip() for ln in out.splitlines() if ln.strip()]
-    if changed and all(p.startswith(DOC_ONLY_PREFIXES) for p in changed):
-        return rec
-    return None
+    ledger_digest = json.loads(row["payload_json"]).get("ledger_digest")
+    return dict(row) if receipt_matches_ledger(repo, head, row["head_sha"], ledger_digest) else None
+
+
+def _git_check(repo: Path, head: str, require_clean: bool) -> Dict[str, Any]:
+    code, out, _ = run_proc(["git", "status", "--porcelain", "--no-renames", "-z"], cwd=repo, timeout=5)
+    if head == "NO_GIT_HEAD" or code != 0:
+        return {"name": "git_clean", "pass": False, "detail": "A Git commit and readable working tree are required."}
+    dirty = [line[3:] for line in out.split("\0") if line]
+    detail = f"{len(dirty)} uncommitted path(s): {', '.join(dirty[:5])}" if dirty else "Clean working tree"
+    return {"name": "git_clean", "pass": not dirty or not require_clean, "detail": detail}
 
 
 def _receipt_check(stage: str, receipts: Dict[str, Any], head: str) -> Dict[str, Any]:
@@ -191,17 +191,14 @@ def _receipt_check(stage: str, receipts: Dict[str, Any], head: str) -> Dict[str,
 
 
 def _preflight(repo: Path, data_dir: Optional[Path], require_clean_git: bool = True) -> Dict[str, Any]:
-    head, dirty = git_head_sha(repo), git_dirty_files(repo)
+    head = git_head_sha(repo)
     db = StateDB(data_dir)
     receipts = db.latest_receipts(repo, head)["receipts"]
-    if "uat" not in receipts:
-        valid_uat = _latest_valid_uat_receipt(repo, db, head)
-        if valid_uat:
-            receipts["uat"] = valid_uat
+    receipts["uat"] = _latest_valid_uat_receipt(repo, db, head)
     versions = _sync_versions(repo)
     has_docs = all(((repo / "README.md").is_file(), (repo / "LICENSE").is_file() or (repo / "LICENSE.md").is_file(), (repo / "CHANGELOG.md").is_file()))
     checks = [
-        {"name": "git_clean", "pass": (not dirty) or (not require_clean_git), "detail": "Clean working tree" if not dirty else f"{len(dirty)} uncommitted path(s): {', '.join(dirty[:5])}"},
+        _git_check(repo, head, require_clean_git),
         {"name": "semver_sync", "pass": versions["in_sync"], "detail": f"Synced versions: {versions['versions']}" if versions["in_sync"] else f"Mismatched versions: {versions['versions']}"},
         _receipt_check("quality", receipts, head),
         _receipt_check("security", receipts, head),

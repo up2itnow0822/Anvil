@@ -41,6 +41,27 @@ class TestQualityRatchetAndMap(unittest.TestCase):
             res2 = run_quality_check(cwd=str(repo), scope="diff", data_dir=repo / ".data", record_receipt=True)
             self.assertGreaterEqual(res2["counts"]["blocking_medium"], 1)
 
+    def test_diff_scans_new_directories_and_literal_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "user.name", "Quality Test")
+            _git(repo, "config", "user.email", "diff@example.invalid")
+            _git(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "baseline")
+            module = repo / "new folder" / "café -> parser.py"
+            module.parent.mkdir()
+            module.write_text("if (\n", encoding="utf-8")
+            for phase in ("untracked", "committed"):
+                with self.subTest(phase=phase):
+                    if phase == "committed":
+                        _git(repo, "add", ".")
+                        _git(repo, "-c", "commit.gpgsign=false", "commit", "-m", "new module")
+                    base = "HEAD^" if phase == "committed" else None
+                    result = run_quality_check(cwd=td, scope="diff", base_ref=base, record_receipt=False)
+                    self.assertEqual(result["scope"], "diff")
+                    self.assertEqual(result["files_scanned"], 1)
+                    self.assertIn("syntax-error", {f["rule"] for f in result["findings"]})
+
     def test_detects_import_cycles_clones_and_builds_pagerank_map(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)

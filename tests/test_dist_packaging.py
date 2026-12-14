@@ -147,11 +147,28 @@ class TestUploadReadyBundles(unittest.TestCase):
             lines = [json.loads(ln) for ln in proc.stdout.strip().splitlines()]
             self.assertEqual(len(lines[1]["result"]["tools"]), 8)
 
+    def _run_bundled_cli(self, archive: zipfile.ZipFile) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            archive.extractall(tmp)
+            # ZipFile.extractall does not restore Unix permissions.
+            for name in ("bin/anvil", "scripts/run-cli.sh"):
+                mode = archive.getinfo(name).external_attr >> 16
+                self.assertTrue(mode & 0o111)
+                (Path(tmp) / name).chmod(mode & 0o777)
+            env = {"HOME": tmp, "PATH": os.environ["PATH"], "ANVIL_PYTHON": sys.executable}
+            proc = subprocess.run(
+                [str(Path(tmp) / "bin/anvil"), "--version"], cwd=tmp, env=env,
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), f"anvil {VERSION}")
+
     def _verify_openai_archives(self, chatgpt_zip: Path, codex_zip: Path) -> None:
         with self._assert_clean_archive(chatgpt_zip) as zf:
             names = set(zf.namelist())
             self.assertIn("plugin.json", names)
             self.assertIn(".codex-plugin/plugin.json", names)
+            self._run_bundled_cli(zf)
             self.assertNotIn("mcp.json", names)
             self.assertNotIn(".mcp.json", names)
             root_m = json.loads(zf.read("plugin.json").decode("utf-8"))
@@ -162,6 +179,7 @@ class TestUploadReadyBundles(unittest.TestCase):
             names = set(zf.namelist())
             self.assertIn("plugin.json", names)
             self.assertIn(".codex-plugin/plugin.json", names)
+            self._run_bundled_cli(zf)
             self.assertIn("mcp.json", names)
             self.assertIn("scripts/run-mcp.sh", names)
             mcp_cfg = json.loads(zf.read("mcp.json").decode("utf-8"))

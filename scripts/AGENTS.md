@@ -1,0 +1,24 @@
+# Installation and distribution
+
+## Purpose
+Install, launch, upgrade and package Anvil for each supported host.
+
+## Ownership
+This directory owns install targets, platform shims and archive contents. The repository root owns the manifests and CLI entry point.
+
+## Local Contracts
+- Preserve persistent data across upgrades and ordinary uninstall. Keep unrelated user tools intact.
+- Validate the staged bundle and retained SQLite health before a doctor-assisted swap. Use standalone doctor to check the installed runtime.
+- `codex_bridge.py` manages only links to the installed skills. Archive an old single-file copy outside discovery only if installation metadata and bytes match. Preserve other entries.
+- Keep staging directories and previous workspace installations out of the copied bundle.
+- Resolve Python with a minimal PATH. Keep launcher diagnostics off protocol stdout.
+- Keep runtime dependencies of each bundled entry point executable after extraction.
+
+## Work Guidance
+Use disposable homes and source copies for installer checks.
+
+## Verification
+Run the installer and distribution test modules, `python3 scripts/build-dist.py` and the installed doctor in an isolated home.
+
+## Child DOX Index
+No child boundaries.

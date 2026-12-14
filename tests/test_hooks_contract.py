@@ -12,20 +12,23 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestHooksContract(unittest.TestCase):
-    def _run_hook(self, event: str, payload: dict, data_dir: Path, platform: str = "antigravity") -> tuple:
-        env = {
+    def _hook_env(self, data_dir: Path) -> dict:
+        return {
             "HOME": str(Path.home()),
             "PATH": "/usr/bin:/bin",
             "PLUGIN_ROOT": str(REPO_ROOT),
             "PLUGIN_DATA": str(data_dir),
             "ANVIL_DATA_DIR": str(data_dir),
             "ANVIL_SKIP_LIVE_GH": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
         }
+
+    def _run_hook(self, event: str, payload: dict, data_dir: Path, platform: str = "antigravity") -> tuple:
         cmd = ["/bin/sh", str(REPO_ROOT / "scripts" / "run-hook.sh"), event]
         if platform != "antigravity":
             cmd.extend(["--platform", platform])
         t0 = time.monotonic()
-        proc = subprocess.run(cmd, input=json.dumps(payload), capture_output=True, text=True, timeout=10, env=env, check=False)
+        proc = subprocess.run(cmd, input=json.dumps(payload), capture_output=True, text=True, timeout=10, env=self._hook_env(data_dir), check=False)
         return proc.returncode, json.loads(proc.stdout), (time.monotonic() - t0) * 1000.0, proc.stderr
 
     def test_pre_invocation_fast_exit_under_25ms(self) -> None:
@@ -96,6 +99,66 @@ class TestHooksContract(unittest.TestCase):
             cur_code, cur_out, _, _ = self._run_hook("pre-tool-use", cursor_pl, Path(td), platform="cursor")
             self.assertEqual(cur_code, 0)
             self.assertEqual(cur_out["permission"], "deny")
+
+    def test_session_start_delivers_pending_handoffs_once_on_supported_hosts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo, data_dir = root / "repo", root / "data"
+            repo.mkdir()
+            env = self._hook_env(data_dir)
+            subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True, timeout=10)
+            (repo / ".anvil.json").write_text('{"hostContext": false}', encoding="utf-8")
+
+            claude_payload = {
+                "session_id": "fresh-session",
+                "transcript_path": str(root / "transcript.jsonl"),
+                "cwd": str(repo),
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+            }
+            content = "Reviewed a draft. " * 200 + "Resume the local documentation draft."
+            context = f"[anvil] Pending context-relay handoff:\n{content}"
+            cases = [
+                ("claude", claude_payload, {
+                    "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context},
+                }),
+                ("antigravity", {"cwd": str(repo), "conversationId": "fresh-session"}, {
+                    "injectSteps": [{"systemMessage": {"systemMessage": context}}],
+                }),
+            ]
+            for platform_name, payload, expected in cases:
+                with self.subTest(platform=platform_name):
+                    proc = subprocess.run(
+                        [str(REPO_ROOT / "bin" / "anvil"), "state", "handoff_save", "--content", content],
+                        cwd=repo, env=env, check=True, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertTrue(json.loads(proc.stdout)["saved"])
+
+                    code, out, _, err = self._run_hook("session-start", payload, data_dir, platform_name)
+                    self.assertEqual((code, out, err), (0, expected, ""))
+                    code, out, _, _ = self._run_hook("session-start", payload, data_dir, platform_name)
+                    self.assertEqual((code, out), (0, {}))
+
+    def test_unsupported_session_start_leaves_handoff_pending(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo, data_dir = root / "repo", root / "data"
+            repo.mkdir()
+            env = self._hook_env(data_dir)
+            subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True, timeout=10)
+            subprocess.run(
+                [str(REPO_ROOT / "bin" / "anvil"), "state", "handoff_save", "--content", "Keep this handoff pending."],
+                cwd=repo, env=env, check=True, capture_output=True, text=True, timeout=10,
+            )
+            payload = {"cwd": str(repo), "conversation_id": "fresh-session"}
+            code, out, _, _ = self._run_hook("session-start", payload, data_dir, platform="cursor")
+            self.assertEqual((code, out), (0, {"permission": "allow"}))
+
+            proc = subprocess.run(
+                [str(REPO_ROOT / "bin" / "anvil"), "state", "status"],
+                cwd=repo, env=env, check=True, capture_output=True, text=True, timeout=10,
+            )
+            self.assertTrue(json.loads(proc.stdout)["pending_handoff"])
 
     def test_pre_invocation_reads_exact_transcript_tokens_and_cache_pct(self) -> None:
         with tempfile.TemporaryDirectory() as td:
