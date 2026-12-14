@@ -75,7 +75,7 @@ Set `CLAUDE_BIN` or `CODEX_BIN` to the absolute path of the matching executable 
 
 ## Architecture & CLI
 
-The CLI exposes all eight tool families. Some structured inputs, including UAT journey lists and estimated change size, are available only through MCP.
+The CLI and both MCP transports expose the same eight tools and share input validation. The CLI uses hyphens in flag names and MCP uses underscores in JSON field names.
 
 ```sh
 ./bin/anvil map
@@ -86,6 +86,34 @@ The CLI exposes all eight tool families. Some structured inputs, including UAT j
 ./bin/anvil market audit
 ./bin/anvil state classify --task "Build new API endpoint"
 ./bin/anvil doctor
+```
+
+Pass list items as separate arguments and JSON objects as a single quoted argument. Omit the file list to detect Git changes or pass an empty list to count zero files. Use the equals form for items that start with a dash, such as `--files=-example.py`. Use the path returned by a capture as `EVIDENCE_PATH` when recording a check.
+
+```sh
+./bin/anvil state classify --task "Update release notes" --estimated-loc 350 --files README.md CHANGELOG.md
+./bin/anvil uat init --journeys install upgrade
+./bin/anvil uat capture_http --url http://127.0.0.1:8000/health --headers '{"Accept":"application/json"}'
+./bin/anvil uat record_check --check-id UAT-01 --evidence-path "$EVIDENCE_PATH" --outcome PASS --req-ids REQ-001 REQ-002
+./bin/anvil state record_receipt --stage plan --status pass --payload '{"reviewed":true}'
+```
+
+Captures default to 30 seconds for commands and 15 seconds for HTTP. Clean-room smoke tests default to 45 seconds. Keep secrets out of command arguments and stored evidence. Manual receipts are for stages such as `plan` and `research`. The `quality`, `security`, `uat`, `ship` and `market` engines issue their own receipts.
+
+Handoff loads consume the latest pending handoff by default. Use the following command to leave it pending.
+
+```sh
+./bin/anvil state handoff_load --no-consume
+```
+
+Existing spellings for version changes and command arguments remain available. Put the command flag last so child flags pass through. Use the negative switches below to skip Tier 1 security checks or allow a dirty worktree during preflight.
+
+```text
+--set-version    MCP version
+--cmd-args       MCP command
+--smoke-cmd      MCP smoke_command
+--no-tier1       MCP include_tier1=false
+--allow-dirty    MCP require_clean_git=false
 ```
 
 ## Release versions

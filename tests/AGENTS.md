@@ -8,6 +8,7 @@ Tests own fixtures and assertions. CI selects the platform matrix.
 
 ## Local Contracts
 Use temporary roots for mutable state. Keep the default suite runnable without optional host applications or network services.
+- Check every field and action from MCP discovery against the CLI. Verify matching results and rejection before side effects with real subprocesses, loopback HTTP and SQLite.
 - Exercise version changes only in disposable projects or source copies. Verify independent reads, failed edits and preservation of existing distribution files on rejection.
 - Invoke `windows_install.py` directly on Windows with PowerShell 7. Run MCP and hooks from the installed target configuration with no checkout paths in the environment.
 - Run `claude_install.py` and `codex_install.py` separately with real host binaries. Each needs a temporary home, a local marketplace and proof of installation and removal. Keep these tests free of logins and model calls.

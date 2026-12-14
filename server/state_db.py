@@ -387,15 +387,21 @@ def classify_ceremony(
     return {"track": track, "reasons": [reason], "required_stages": stages, "recommended_artifacts": arts, "touched_file_count": len(files), "estimated_loc": loc}
 
 
+ENGINE_STAGES = frozenset({"quality", "security", "uat", "ship", "market"})
+
+
 def run_state_tool(
     action: str,
     cwd: Optional[str] = None,
     data_dir: Optional[Path] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
+    act = (action or "status").strip().lower()
+    stage = str(kwargs.get("stage", "custom")).strip()
+    if act == "record_receipt" and (not stage or stage.lower() in ENGINE_STAGES):
+        return {"status": "error", "error": "Use a nonempty manual receipt stage. Engine receipts require the actual check."}
     repo = resolve_repo_root(cwd)
     db = StateDB(data_dir)
-    act = (action or "status").strip().lower()
 
     def _status() -> Dict[str, Any]:
         receipts = db.latest_receipts(repo)
@@ -414,7 +420,7 @@ def run_state_tool(
     dispatch = {
         "classify": lambda: classify_ceremony(str(kwargs.get("task", "")), kwargs.get("files"), kwargs.get("estimated_loc"), repo),
         "status": _status,
-        "record_receipt": lambda: db.record_receipt(repo, str(kwargs.get("stage", "custom")), str(kwargs.get("status", "pass")), str(kwargs.get("summary", "")), kwargs.get("payload") if isinstance(kwargs.get("payload"), dict) else {}),
+        "record_receipt": lambda: db.record_receipt(repo, stage, str(kwargs.get("status", "pass")), str(kwargs.get("summary", "")), kwargs.get("payload", {})),
         "handoff_save": lambda: db.save_handoff(repo, str(kwargs.get("conversation_id", "default")), str(kwargs.get("content", ""))),
         "handoff_load": lambda: (lambda item: {"found": bool(item), "handoff": item})(db.pop_handoff(repo, consume=bool(kwargs.get("consume", True)))),
         "solution_add": lambda: db.add_solution(repo, str(kwargs.get("title", "Untitled Solution")), [str(t) for t in (kwargs.get("tags") or [])], str(kwargs.get("body", "")), bool(kwargs.get("write_markdown", True))),

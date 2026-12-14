@@ -1,0 +1,250 @@
+"""Input schemas shared by MCP discovery, CLI construction and tool dispatch."""
+from __future__ import annotations
+
+import json
+import re
+import urllib.parse
+from typing import Any, Dict, List
+
+
+# poll() timeouts are signed 32-bit milliseconds. SQLite LIMIT is a signed integer.
+MAX_TIMEOUT_SECONDS = (2**31 - 1) // 1000
+SQLITE_MAX_INT = 2**63 - 1
+
+TOOL_SPECS: List[Dict[str, Any]] = [
+    {
+        "name": "anvil_map",
+        "description": "Generate a PageRank-ordered ~1K-token structural repo-map, import hubs, and active DOX AGENTS.md chain.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "cwd": {"type": "string", "description": "Repository or directory path."},
+                "max_files": {"type": "integer", "minimum": 1, "description": "Maximum ranked files to return (default 30)."},
+                "focus": {"type": "string", "description": "Optional path substring filter."},
+            },
+        },
+    },
+    {
+        "name": "anvil_quality",
+        "description": "Run Boy-Scout diff-ratcheted (or full) code quality gate: LOC, complexity, nesting, params, clones, import cycles, net-new mocks, DOX drift, plus Tier 1 linters.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "cwd": {"type": "string", "description": "Repository path."},
+                "scope": {"type": "string", "enum": ["diff", "full"], "description": "Diff-ratcheted (default) or full scan."},
+                "base_ref": {"type": "string", "description": "Optional git base ref for diff comparison."},
+            },
+        },
+    },
+    {
+        "name": "anvil_security",
+        "description": "Run OWASP 2025/ASVS/Agentic static security scan: AST sinks, prefix+entropy secrets, dependency/slopsquatting, MCP/skill poisoning, plus Tier 1 scanners.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "cwd": {"type": "string", "description": "Repository path."},
+                "include_tier1": {"type": "boolean", "description": "Auto-merge installed Tier 1 CLIs like bandit/shellcheck (default true)."},
+            },
+        },
+    },
+    {
+        "name": "anvil_uat",
+        "description": "Mechanically evidence-enforced black-box UAT ledger: init, capture_cli, capture_http, record_check, record_fix, verify_ears, finalize, status.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "action": {"type": "string", "enum": ["init", "capture_cli", "capture_http", "record_check", "record_fix", "verify_ears", "finalize", "status"]},
+                "cwd": {"type": "string"},
+                "title": {"type": "string"},
+                "journeys": {"type": "array", "description": "Journey names for init.", "items": {"type": "string"}},
+                "name": {"type": "string"},
+                "command": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                "url": {"type": "string"},
+                "method": {"type": "string"},
+                "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "HTTP request headers."},
+                "timeout": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_SECONDS, "description": "Capture timeout in seconds (CLI 30, HTTP 15)."},
+                "body": {"type": "string"},
+                "check_id": {"type": "string"},
+                "journey": {"type": "string"},
+                "outcome": {"type": "string", "enum": ["PASS", "FAIL", "BLOCKED"]},
+                "evidence_path": {"type": "string"},
+                "summary": {"type": "string"},
+                "req_ids": {"type": "array", "description": "Requirement IDs covered by this check.", "items": {"type": "string"}},
+                "description": {"type": "string"},
+                "spec_path": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "anvil_ship",
+        "description": "Release engineering tool: preflight (HEAD-pinned receipts check), version_sync, changelog synthesis, clean_room_smoke (ephemeral isolated install+doctor).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "action": {"type": "string", "enum": ["preflight", "version_sync", "changelog", "clean_room_smoke"]},
+                "cwd": {"type": "string"},
+                "version": {"type": "string", "description": "Set and verify static SemVer declarations with version_sync. Omit for a read-only check."},
+                "since": {"type": "string"},
+                "smoke_command": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                "require_clean_git": {"type": "boolean", "description": "Require a clean worktree for preflight (default true)."},
+                "timeout": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_SECONDS, "description": "Clean-room timeout in seconds (default 45)."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "anvil_market",
+        "description": "Code-truth GTM/marketing verifier: audits README, .agents/product-marketing.md, llms.txt, CLI flags, version claims, links, SEO/AEO/GEO, analytics instrumentation; or initializes spine.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "action": {"type": "string", "enum": ["audit", "init"], "default": "audit"},
+                "cwd": {"type": "string"},
+                "product_name": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "anvil_state",
+        "description": "Adaptive Tiny/Standard/Full classifier, HEAD-pinned receipts, secret-scrubbed context-relay handoffs, FTS5 docs/solutions memory, and Stage 6/7 feedback queue.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "action": {"type": "string", "enum": ["classify", "status", "record_receipt", "handoff_save", "handoff_load", "solution_add", "solution_search", "feedback_add", "feedback_list"]},
+                "cwd": {"type": "string"},
+                "task": {"type": "string"},
+                "files": {"type": "array", "description": "Files to classify. Omit to use Git changes.", "items": {"type": "string"}},
+                "estimated_loc": {"type": "integer", "minimum": 0, "description": "Estimated changed lines for classify."},
+                "stage": {"type": "string", "description": "Manual receipt stage, such as plan or research. Engine stages are reserved."},
+                "status": {"type": "string"},
+                "summary": {"type": "string"},
+                "payload": {"type": "object"},
+                "conversation_id": {"type": "string"},
+                "content": {"type": "string"},
+                "consume": {"type": "boolean", "description": "Consume a loaded handoff (default true)."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": SQLITE_MAX_INT, "description": "Maximum solution matches (default 8)."},
+                "write_markdown": {"type": "boolean", "description": "Save a solution to Markdown as well as SQLite (default true)."},
+                "title": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "body": {"type": "string"},
+                "query": {"type": "string"},
+                "source_stage": {"type": "string"},
+                "severity": {"type": "string"},
+                "evidence": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "anvil_doctor",
+        "description": "Verify plugin invariants, agy plugin validate, env -i minimal-PATH probe, live MCP NDJSON handshake, synthetic hook protojson contracts, Tier 1 CLI matrix, and skill collisions.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "cwd": {"type": "string"},
+            },
+        },
+    },
+]
+
+
+SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOL_SPECS}
+TYPES = {"boolean": bool, "integer": int, "string": str, "array": list, "object": dict}
+HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+
+
+def _check_headers(headers: dict) -> None:
+    for key, value in headers.items():
+        if not HEADER_NAME.fullmatch(key) or not isinstance(value, str):
+            raise ValueError("headers must map HTTP field names to strings")
+        if re.search(r"[\x00-\x08\x0a-\x1f\x7f]", value):
+            raise ValueError("headers contain a control character")
+        try:
+            value.encode("latin-1")
+        except UnicodeError as exc:
+            raise ValueError("headers must use Latin-1 values") from exc
+
+
+def _check_range(key: str, value: int, field: dict) -> None:
+    if "minimum" in field and value < field["minimum"]:
+        raise ValueError(f"{key} must be at least {field['minimum']}")
+    if "maximum" in field and value > field["maximum"]:
+        raise ValueError(f"{key} must be at most {field['maximum']}")
+
+
+def _check_field(key: str, value: Any, field: dict) -> None:
+    kind = field["type"]
+    # bool is a subclass of int. A JSON boolean must never become a count.
+    if type(value) is not TYPES[kind]:
+        raise ValueError(f"{key} must be of type {kind}")
+    if "enum" in field and value not in field["enum"]:
+        raise ValueError(f"{key} must be one of {', '.join(field['enum'])}")
+    if kind == "integer":
+        _check_range(key, value, field)
+    if kind == "array":
+        if len(value) < field.get("minItems", 0):
+            raise ValueError(f"{key} must not be empty")
+        for item in value:
+            _check_field(key + " item", item, field["items"])
+    if kind == "string" and "\x00" in value:
+        raise ValueError(f"{key} contains a null character")
+
+
+def _check_http(inputs: dict) -> None:
+    _check_headers(inputs.get("headers", {}))
+    if not HEADER_NAME.fullmatch(inputs.get("method", "GET")):
+        raise ValueError("method must be an HTTP token")
+    if inputs["action"] != "capture_http":
+        return
+    try:
+        parsed = urllib.parse.urlsplit(inputs.get("url", ""))
+        valid = parsed.scheme in ("http", "https") and parsed.hostname and parsed.port != 0
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("url must be a valid http:// or https:// URL")
+
+
+def _normalize(key: str, value: Any, field: dict) -> Any:
+    if key == "outcome" and isinstance(value, str):
+        return value.strip().upper()
+    # JSON Schema treats whole values like 3.0 as integers.
+    if field["type"] == "integer" and isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def validate_inputs(name: str, arguments: Any) -> Dict[str, Any]:
+    """Validate the schema subset used here before invoking any engine."""
+    if not isinstance(arguments, dict):
+        raise ValueError("Tool arguments must be an object")
+    schema = SCHEMAS[name]
+    fields = schema["properties"]
+    inputs = arguments.copy()
+    for key in schema.get("required", []):
+        if key not in inputs:
+            raise ValueError(f"Missing required argument: {key}")
+    for key, field in fields.items():
+        if "default" in field:
+            inputs.setdefault(key, field["default"])
+    for key, value in inputs.items():
+        if key not in fields:
+            raise ValueError(f"Unknown argument for {name}: {key}")
+        inputs[key] = _normalize(key, value, fields[key])
+        _check_field(key, inputs[key], fields[key])
+    if name == "anvil_uat":
+        _check_http(inputs)
+    try:
+        json.dumps(inputs, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Arguments must be finite, UTF-8 JSON values") from exc
+    return inputs

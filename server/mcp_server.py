@@ -18,161 +18,36 @@ from .engines.security import run_security_scan
 from .engines.ship_engine import run_ship_tool
 from .engines.uat_ledger import run_uat_tool
 from .state_db import run_state_tool
+from .tool_inputs import TOOL_SPECS, validate_inputs
 
 SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
-TOOL_SPECS: List[Dict[str, Any]] = [
-    {
-        "name": "anvil_map",
-        "description": "Generate a PageRank-ordered ~1K-token structural repo-map, import hubs, and active DOX AGENTS.md chain.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "cwd": {"type": "string", "description": "Repository or directory path."},
-                "max_files": {"type": "integer", "description": "Maximum ranked files to return (default 30)."},
-                "focus": {"type": "string", "description": "Optional path substring filter."},
-            },
-        },
-    },
-    {
-        "name": "anvil_quality",
-        "description": "Run Boy-Scout diff-ratcheted (or full) code quality gate: LOC, complexity, nesting, params, clones, import cycles, net-new mocks, DOX drift, plus Tier 1 linters.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "cwd": {"type": "string", "description": "Repository path."},
-                "scope": {"type": "string", "enum": ["diff", "full"], "description": "Diff-ratcheted (default) or full scan."},
-                "base_ref": {"type": "string", "description": "Optional git base ref for diff comparison."},
-            },
-        },
-    },
-    {
-        "name": "anvil_security",
-        "description": "Run OWASP 2025/ASVS/Agentic static security scan: AST sinks, prefix+entropy secrets, dependency/slopsquatting, MCP/skill poisoning, plus Tier 1 scanners.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "cwd": {"type": "string", "description": "Repository path."},
-                "include_tier1": {"type": "boolean", "description": "Auto-merge installed Tier 1 CLIs like bandit/shellcheck (default true)."},
-            },
-        },
-    },
-    {
-        "name": "anvil_uat",
-        "description": "Mechanically evidence-enforced black-box UAT ledger: init, capture_cli, capture_http, record_check, record_fix, verify_ears, finalize, status.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["init", "capture_cli", "capture_http", "record_check", "record_fix", "verify_ears", "finalize", "status"]},
-                "cwd": {"type": "string"},
-                "title": {"type": "string"},
-                "journeys": {"type": "array", "items": {"type": "string"}},
-                "name": {"type": "string"},
-                "command": {"type": "array", "items": {"type": "string"}},
-                "url": {"type": "string"},
-                "method": {"type": "string"},
-                "body": {"type": "string"},
-                "check_id": {"type": "string"},
-                "journey": {"type": "string"},
-                "outcome": {"type": "string", "enum": ["PASS", "FAIL", "BLOCKED"]},
-                "evidence_path": {"type": "string"},
-                "summary": {"type": "string"},
-                "req_ids": {"type": "array", "items": {"type": "string"}},
-                "description": {"type": "string"},
-                "spec_path": {"type": "string"},
-            },
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "anvil_ship",
-        "description": "Release engineering tool: preflight (HEAD-pinned receipts check), version_sync, changelog synthesis, clean_room_smoke (ephemeral isolated install+doctor).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["preflight", "version_sync", "changelog", "clean_room_smoke"]},
-                "cwd": {"type": "string"},
-                "version": {"type": "string", "description": "Set and verify static SemVer declarations with version_sync. Omit for a read-only check."},
-                "since": {"type": "string"},
-                "smoke_command": {"type": "array", "items": {"type": "string"}},
-                "require_clean_git": {"type": "boolean"},
-            },
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "anvil_market",
-        "description": "Code-truth GTM/marketing verifier: audits README, .agents/product-marketing.md, llms.txt, CLI flags, version claims, links, SEO/AEO/GEO, analytics instrumentation; or initializes spine.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["audit", "init"]},
-                "cwd": {"type": "string"},
-                "product_name": {"type": "string"},
-            },
-        },
-    },
-    {
-        "name": "anvil_state",
-        "description": "Adaptive Tiny/Standard/Full classifier, HEAD-pinned receipts, secret-scrubbed context-relay handoffs, FTS5 docs/solutions memory, and Stage 6/7 feedback queue.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["classify", "status", "record_receipt", "handoff_save", "handoff_load", "solution_add", "solution_search", "feedback_add", "feedback_list"]},
-                "cwd": {"type": "string"},
-                "task": {"type": "string"},
-                "files": {"type": "array", "items": {"type": "string"}},
-                "estimated_loc": {"type": "integer"},
-                "stage": {"type": "string"},
-                "status": {"type": "string"},
-                "summary": {"type": "string"},
-                "payload": {"type": "object"},
-                "conversation_id": {"type": "string"},
-                "content": {"type": "string"},
-                "consume": {"type": "boolean"},
-                "title": {"type": "string"},
-                "tags": {"type": "array", "items": {"type": "string"}},
-                "body": {"type": "string"},
-                "query": {"type": "string"},
-                "source_stage": {"type": "string"},
-                "severity": {"type": "string"},
-                "evidence": {"type": "string"},
-            },
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "anvil_doctor",
-        "description": "Verify plugin invariants, agy plugin validate, env -i minimal-PATH probe, live MCP NDJSON handshake, synthetic hook protojson contracts, Tier 1 CLI matrix, and skill collisions.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "cwd": {"type": "string"},
-            },
-        },
-    },
-]
+HANDLERS = {
+    "anvil_map": run_repo_map,
+    "anvil_quality": run_quality_check,
+    "anvil_security": run_security_scan,
+    "anvil_uat": run_uat_tool,
+    "anvil_ship": run_ship_tool,
+    "anvil_market": run_market_audit,
+    "anvil_state": run_state_tool,
+    "anvil_doctor": run_doctor,
+}
 
 
 def dispatch_tool(name: str, args: Dict[str, Any], data_dir: Path) -> Dict[str, Any]:
-    handlers = {
-        "anvil_map": lambda: run_repo_map(cwd=args.get("cwd"), max_files=int(args.get("max_files", 30)), focus=args.get("focus")),
-        "anvil_quality": lambda: run_quality_check(cwd=args.get("cwd"), scope=str(args.get("scope", "diff")), base_ref=args.get("base_ref"), data_dir=data_dir),
-        "anvil_security": lambda: run_security_scan(cwd=args.get("cwd"), include_tier1=bool(args.get("include_tier1", True)), data_dir=data_dir),
-        "anvil_uat": lambda: run_uat_tool(action=str(args.get("action", "status")), cwd=args.get("cwd"), data_dir=data_dir, **{k: v for k, v in args.items() if k not in ("action", "cwd")}),
-        "anvil_ship": lambda: run_ship_tool(action=str(args.get("action", "preflight")), cwd=args.get("cwd"), data_dir=data_dir, **{k: v for k, v in args.items() if k not in ("action", "cwd")}),
-        "anvil_market": lambda: run_market_audit(action=str(args.get("action", "audit")), cwd=args.get("cwd"), data_dir=data_dir, product_name=args.get("product_name")),
-        "anvil_state": lambda: run_state_tool(action=str(args.get("action", "status")), cwd=args.get("cwd"), data_dir=data_dir, **{k: v for k, v in args.items() if k not in ("action", "cwd")}),
-        "anvil_doctor": lambda: run_doctor(cwd=args.get("cwd"), data_dir=data_dir),
-    }
-    fn = handlers.get(name)
-    if fn is None:
+    if name not in HANDLERS:
         raise KeyError(f"Unknown tool: {name}")
-    return cap_payload(fn(), data_dir=data_dir, label=name)
+    try:
+        inputs = validate_inputs(name, args)
+        if name != "anvil_map":
+            inputs["data_dir"] = data_dir
+        return cap_payload(HANDLERS[name](**inputs), data_dir=data_dir, label=name)
+    except (ValueError, OSError, OverflowError) as exc:
+        return {"status": "error", "error": str(exc)}
 
 
 def _send(proto_out: Any, obj: Dict[str, Any]) -> None:
-    line = json.dumps(obj, separators=(",", ":"), ensure_ascii=False, default=str) + "\n"
+    line = json.dumps(obj, separators=(",", ":"), default=str) + "\n"
     proto_out.write(line.encode("utf-8"))
     proto_out.flush()
 
@@ -205,7 +80,7 @@ def _handle_request(req: Dict[str, Any], data_dir: Path) -> Optional[Dict[str, A
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOL_SPECS}}
     if method == "tools/call":
         tname = str(params.get("name", ""))
-        targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        targs = params.get("arguments", {})
         try:
             res = dispatch_tool(tname, targs, data_dir)
             is_err = res.get("status") == "error"
@@ -254,7 +129,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             continue
         try:
             req = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             _send(proto_out, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
             continue
         if not isinstance(req, dict):

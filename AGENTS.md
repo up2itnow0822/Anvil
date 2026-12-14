@@ -6,7 +6,7 @@
 ## Non-Negotiable Invariants
 1. **Python 3.9+ stdlib only** in `server/`: use `from __future__ import annotations`, no third-party imports, no Python 3.10+ syntax (`match`/`case`, `tomllib` without fallback). Must pass all tests under both `/usr/bin/python3` (3.9.6) and modern Python 3.14+.
 2. **Always-on rule cap:** `rules/AGENTS.md` MUST stay `<= 80` lines and `<= 3,500` bytes.
-3. **MCP tool cap & stream hygiene:** `server/mcp_server.py` exposes strictly 8 tools (3 eager in `mcp_config.json`, 5 lazy), uses strict NDJSON framing (`\n`-delimited JSON-RPC 2.0), redirects `sys.stdout = sys.stderr` at startup, and declares zero `variables` in `mcp_config.json`.
+3. **Tool parity and stream hygiene:** Keep the CLI and both MCP transports aligned on eight tools and one input contract. Keep 3 eager tools and 5 lazy tools with zero `variables` in `mcp_config.json`. The stdio server reserves stdout for newline-delimited JSON-RPC 2.0 and redirects diagnostics to stderr.
 4. **Hook contract:** `hooks.json` stays at plugin root; every Antigravity hook exits `0` with strict camelCase protojson on `stdout` only. `PreInvocation` exits immediately when `invocationNum != 0`. `PostToolUse` treats `result` and `rootConversationId` as optional. `Stop` checks `continuationActive == false && terminationReason == "NO_TOOL_CALL" && fullyIdle == true`.
 5. **Cross-platform manifest isolation:** Keep Antigravity manifest at `.antigravity-plugin/plugin.json` (no root `plugin.json`) and Antigravity native tool names in `agents/*.md`. Put Claude/Cursor agent/rule/hook adapters strictly under `platform/`.
 6. **Zero-mocks tests:** All tests in `tests/` run against real git repositories, real SQLite databases, real subprocesses, and real local HTTP servers.
