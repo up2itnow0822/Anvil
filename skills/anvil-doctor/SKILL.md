@@ -1,8 +1,8 @@
 ---
 name: anvil-doctor
 description: >-
-  Run full Anvil health diagnostics: validate plugin manifests and invariants, test minimal-PATH execution,
-  run a live NDJSON MCP handshake, verify hook protojson contracts, inspect Tier 1 CLIs, and flag broken skills.
+  Check the installed or extracted Anvil edition, including its manifests, CLI, local MCP and hooks where
+  shipped, and the health of retained SQLite state.
 ---
 
 # Anvil Doctor & Upgrade Diagnostics
@@ -10,13 +10,13 @@ description: >-
 Use this skill to verify a fresh install, troubleshoot hooks/MCP connectivity, audit available Tier 1 CLIs, or verify an upgrade.
 
 ## Steps
-1. Run `anvil_doctor` (or `./bin/anvil doctor` / `./scripts/install.sh --doctor-only`).
-2. Inspect every check in the JSON report:
-   - **`invariants`:** verifies `rules/AGENTS.md <= 80 lines / <= 3,500 bytes`, zero `variables` in `mcp_config.json`, `<= 3` eager tools, no root `plugin.json` collision, and `0755` permissions on scripts.
-   - **`agy_validate`:** verifies `agy plugin validate --json` reports zero blocking errors/warnings and `agentPluginsSpec: false`.
-   - **`minimal_path`:** verifies `scripts/run-cli.sh --version` succeeds under bare `PATH=/usr/bin:/bin`.
-   - **`mcp_handshake`:** verifies live `initialize` → `tools/list` (8 tools) → `ping` → clean EOF exit `0` over strict NDJSON.
-   - **`hooks_contract`:** verifies all 5 hook events return exit `0` and strict camelCase protojson (including absent-`result` resilience for `agy 1.5.19`).
-   - **`tier1_cli_present` / `tier1_cli_missing`:** lists optional Tier 1 accelerators auto-merged when present.
-   - **`local_skills_advisory`:** flags broken cross-IDE skill wrappers (such as legacy `review-security` / `review-bugbot`).
-3. If any check fails, fix the exact reported cause and re-run `anvil_doctor` until `status == "pass"`.
+1. Run `anvil_doctor` or the edition's `./bin/anvil doctor`. For a POSIX installer copy, use `./scripts/install.sh --doctor-only` with the intended target.
+2. Confirm `plugin_root` and `distribution`. The running Anvil bundle determines both, regardless of the working directory. Editions are `full`, `claude-plugin`, `claude-desktop`, `chatgpt-plugin`, and `codex-mcp-plugin`.
+3. Read the checks in the JSON report.
+   - `invariants` checks required files and manifests for that edition.
+   - `minimal_path` checks the packaged CLI with a minimal search path.
+   - `mcp_handshake` checks initialization, the eight tools, ping, and a clean exit in editions that ship local MCP.
+   - `hooks_contract` checks event output for the Antigravity or Claude hooks supplied by the edition.
+   - `sqlite_health` checks the retained database separately. MCP and hook probes use disposable state and leave pending handoffs intact.
+   - `tier1_cli_present`, `tier1_cli_missing`, and `local_skills_advisory` describe the local environment.
+4. For a check marked `skipped`, read the reason in `detail`. If a required check fails, fix the reported cause and rerun doctor. Check host installation and discovery separately.

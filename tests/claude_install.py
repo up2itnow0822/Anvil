@@ -93,6 +93,22 @@ class ClaudeInstallTest(unittest.TestCase):
         self.assertEqual(replies[1]["serverInfo"]["version"], version)
         self.assertEqual(len(replies[2]["tools"]), 8)
 
+    def check_doctor(self, cache: Path) -> None:
+        data = self.cwd / "doctor-state"
+        report = json.loads(self.run_command(str(cache / "bin" / "anvil"), "doctor", "--data-dir", str(data)))
+        self.assertEqual((report["status"], report.get("distribution")), ("pass", "full"), report)
+        self.assertEqual(Path(report["plugin_root"]).resolve(), cache)
+        self.assertEqual(Path(report["data_dir"]).resolve(), data)
+        self.assertTrue(report["invariants"]["pass"], report)
+        self.assertTrue(report["minimal_path"]["pass"], report)
+        self.assertTrue(report["mcp_handshake"]["pass"], report)
+        self.assertEqual(report["mcp_handshake"]["tool_count"], 8)
+        hooks = report["hooks_contract"]
+        self.assertFalse(hooks.get("skipped"), hooks)
+        self.assertTrue(hooks["pass"], report)
+        self.assertIn("session-start", {case["event"] for case in hooks["cases"]}, hooks)
+        self.assertTrue(all(case["pass"] for case in hooks["cases"]), hooks)
+
     def test_local_marketplace_install_and_uninstall(self) -> None:
         manifest = json.loads((ROOT / PLUGIN_MANIFEST).read_text(encoding="utf-8"))
         marketplace = json.loads((ROOT / MARKETPLACE_MANIFEST).read_text(encoding="utf-8"))
@@ -124,6 +140,7 @@ class ClaudeInstallTest(unittest.TestCase):
         declared = json.loads((cache / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["anvil"]
         self.assertEqual(launch, declared)
         self.check_mcp(cache, launch, version)
+        self.check_doctor(cache)
 
         self.cli("plugin", "uninstall", plugin_id, "--scope", "user")
         remaining = json.loads(self.cli("plugin", "list", "--json"))

@@ -145,7 +145,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     },
     {
         "name": "anvil_doctor",
-        "description": "Verify plugin invariants, agy plugin validate, env -i minimal-PATH probe, live MCP NDJSON handshake, synthetic hook protojson contracts, Tier 1 CLI matrix, and skill collisions.",
+        "description": "Check the running Anvil distribution, its manifests, minimal-PATH CLI, applicable MCP and hook contracts, retained SQLite state, optional CLIs and skill collisions.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
