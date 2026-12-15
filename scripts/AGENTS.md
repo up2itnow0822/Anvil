@@ -8,7 +8,8 @@ This directory owns install targets, platform shims and archive contents. The re
 
 ## Local Contracts
 - Preserve persistent data across upgrades and ordinary uninstall. Keep unrelated user tools intact.
-- Validate the staged bundle and retained SQLite health before a doctor-assisted swap. Use standalone doctor to check the installed runtime.
+- Validate the staged bundle and retained SQLite health before a doctor-assisted swap. Both installers use the staged runtime's `verify_retained_state` for retained databases.
+- Use `verify_doctor.py` to require a complete report for the intended full bundle, native host and data path before accepting success. Standalone diagnostics must fail if the installation is missing or too old to report the selected host. Use `bin/anvil doctor` for a checkout.
 - `codex_bridge.py` manages only links to the installed skills. Archive an old single-file copy outside discovery only if installation metadata and bytes match. Preserve other entries.
 - Keep staging directories and previous workspace installations out of the copied bundle.
 - Resolve Python with a minimal PATH. Keep launcher diagnostics off protocol stdout.

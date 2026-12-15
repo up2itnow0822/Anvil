@@ -11,6 +11,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$Target = $Target.ToLowerInvariant()
 $SrcDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $HomeDir = $env:USERPROFILE
 $ModuleRunner = "import os, runpy, sys; root = sys.argv.pop(1); os.environ['PLUGIN_ROOT'] = root; sys.path.insert(0, root); runpy.run_module(sys.argv.pop(1), run_name='__main__')"
@@ -77,7 +78,10 @@ function Invoke-AnvilDoctor([string]$Root, [string]$State) {
     $env:ANVIL_PYTHON = $Python
     $env:ANVIL_DATA_DIR = $State
     $Output = & $Python -I -B -X utf8 -u -c $ModuleRunner $Root server.cli doctor --cwd $Root --data-dir $State
-    return @{ Code = $LASTEXITCODE; Output = $Output }
+    $Code = $LASTEXITCODE
+    $Verifier = Join-Path $PSScriptRoot "verify_doctor.py"
+    $Report = ($Output -join "`n") | & $Python -I -B -X utf8 $Verifier $Target $Root $State $Code
+    return @{ Code = $LASTEXITCODE; Output = $Report }
   }
   finally {
     $env:ANVIL_PYTHON = $PreviousPython
@@ -151,29 +155,30 @@ function Set-AnvilHooks([string]$Bundle) {
 
 function Test-RetainedAnvilState {
   $Database = Join-Path $DataDir "state.sqlite"
-  if (-not (Test-Path -LiteralPath $Database -PathType Leaf)) { return }
+  if (-not (Test-Path -LiteralPath $Database)) { return }
   $Check = @'
-import sqlite3
 import sys
-from contextlib import closing
 from pathlib import Path
-
-uri = Path(sys.argv[1]).resolve().as_uri() + "?mode=ro"
-with closing(sqlite3.connect(uri, uri=True, timeout=3.0)) as db:
-    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-        sys.exit("Retained SQLite state failed quick_check")
-    if not {"feedback_queue", "handoffs", "receipts", "solutions"} <= tables:
-        sys.exit("Retained SQLite state is missing required tables")
+sys.path.insert(0, sys.argv[1])
+from server.engines.doctor import verify_retained_state
+verify_retained_state(Path(sys.argv[2]))
 '@
-  & $Python -I -X utf8 -c $Check $Database
+  & $Python -I -B -X utf8 -c $Check $Staging $DataDir
   if ($LASTEXITCODE -ne 0) { throw "Anvil could not verify retained SQLite state." }
 }
 
+if ($Action -eq "doctor" -and -not (Test-Path -LiteralPath (Join-Path $DestDir "server\cli.py") -PathType Leaf)) {
+  @{
+    status = "fail"
+    host = $Target
+    plugin_root = $DestDir
+    error = "Anvil is not installed or is missing server/cli.py."
+  } | ConvertTo-Json
+  exit 1
+}
 $Python = Find-AnvilPython
 if ($Action -eq "doctor") {
-  $Root = if (Test-Path -LiteralPath $DestDir) { $DestDir } else { $SrcDir }
-  $Probe = Invoke-AnvilDoctor $Root $DataDir
+  $Probe = Invoke-AnvilDoctor $DestDir $DataDir
   $Probe.Output | Write-Output
   exit $Probe.Code
 }

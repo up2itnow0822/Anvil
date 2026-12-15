@@ -39,7 +39,7 @@ Or in Claude Code (2.1.275+) directly from the marketplace repo:
 /plugin install anvil --marketplace up2itnow0822/Anvil
 ```
 
-On Windows use PowerShell 7 and Python 3.9 or newer. Choose `antigravity`, `claude` or `cursor`. The installer writes native MCP and hook commands for that target. Run an upgrade if you move the Python installation.
+On Windows use PowerShell 7 and Python 3.9 or newer. Choose `antigravity`, `claude` or `cursor`. The installer writes native MCP and hook commands for that target. Doctor checks that the Python interpreter running the probes matches those commands. If you switch environments, set `$env:ANVIL_PYTHON` to the original interpreter or upgrade to bind the installation to a different one.
 
 ```powershell
 .\scripts\install.ps1 -Action install -Target antigravity
@@ -125,13 +125,19 @@ On macOS and Linux, extract archives with a tool that preserves Unix permissions
 
 | Reported distribution | Runtime checks |
 | --- | --- |
-| `full` | CLI, local MCP and Antigravity hooks in the checkout or full installer copy |
+| `full` | CLI, local MCP and the selected host's hooks. A source checkout uses Antigravity hooks. |
 | `claude-plugin` | CLI, local MCP and Claude hooks in the `.plugin` and `.zip` archives |
 | `claude-desktop` | CLI and the MCP entry point in the `.mcpb` extension |
 | `chatgpt-plugin` | CLI and the skills bundled for local inspection |
 | `codex-mcp-plugin` | CLI and the local MCP entry point |
 
 The report marks checks for components an edition omits as `skipped` and explains why in `detail`. Missing required components fail the check. MCP and hook probes use temporary state. Doctor checks the retained SQLite database separately and leaves pending handoffs intact. See the [installation checks](#installation-checks) for host registration coverage.
+
+To check an installed copy, use `./scripts/install.sh --doctor-only --target claude` on macOS or Linux, or `.\scripts\install.ps1 -Action doctor -Target claude` on Windows. Substitute `antigravity` or `cursor` to check those installations. A missing installation fails even when the checkout is healthy.
+
+For these three install targets, confirm the report's `host`, `plugin_root` and `data_dir`. Doctor checks the selected host's manifest, adapters, MCP and hook commands. It exercises five Antigravity events, four Claude events or two Cursor events using the bundled launchers. During a doctor-assisted upgrade the checks run in staging, with Windows commands checked against their final paths. A failed check leaves the installed copy in place.
+
+The installed CLI and MCP server use that host's default data directory unless you supply an override. If earlier direct launches saved data in a shared location, pass its path with `--data-dir`. The installer leaves existing databases in place. If an older installation cannot report its host, upgrade it with the current installer to run the host checks.
 
 ## Release versions
 

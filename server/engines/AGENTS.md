@@ -15,6 +15,7 @@ Engines own the assessment and its supporting evidence. The parent owns dispatch
 - `doctor_layout.py` identifies the loaded bundle and checks its required manifests, launchers and content. Keep full, Claude plugin, Desktop MCPB, ChatGPT and Codex requirements aligned with the archive builder.
 - Doctor runs the CLI and applicable MCP and hook probes from the bundle root with a minimal PATH and disposable state. Use known launch commands, check retained SQLite read-only and report omitted checks with `skipped` and `detail`. Preserve native Windows staging and Claude-specific hook output.
 - For retained state, read live SQLite journals through SQLite. Inspect a closed database in a private temporary copy to avoid creating journal files in the installation.
+- For full Antigravity, Claude and Cursor installs, `doctor_hosts.py` identifies the host from the loaded runtime's installed or staging path. Validate the selected adapter files and declared commands against installer paths. Run only that host's synthetic events from the loaded copy.
 
 ## Work Guidance
 Use a passing control alongside each regression that rejects a release or a check.

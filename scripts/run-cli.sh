@@ -3,8 +3,12 @@ set -eu
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 PLUGIN_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 export PLUGIN_ROOT="$PLUGIN_DIR"
-if [ -z "${PLUGIN_DATA:-}" ] && [ -z "${ANVIL_DATA_DIR:-}" ]; then
-  if [ -d "$HOME/.gemini/antigravity/plugin_data/anvil" ] || [ -d "$HOME/.gemini/config/plugins/anvil" ]; then
+if [ -z "${PLUGIN_DATA:-}${ANVIL_DATA_DIR:-}${CLAUDE_PLUGIN_DATA:-}" ]; then
+  if [ "$PLUGIN_DIR" -ef "$HOME/.claude/plugins/local/anvil" ]; then
+    export PLUGIN_DATA="$HOME/.claude/plugin_data/anvil"
+  elif [ "$PLUGIN_DIR" -ef "$HOME/.cursor/plugins/anvil" ]; then
+    export PLUGIN_DATA="$HOME/.cursor/plugin_data/anvil"
+  elif [ -d "$HOME/.gemini/antigravity/plugin_data/anvil" ] || [ -d "$HOME/.gemini/config/plugins/anvil" ]; then
     export PLUGIN_DATA="$HOME/.gemini/antigravity/plugin_data/anvil"
   fi
 fi

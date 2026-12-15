@@ -89,7 +89,7 @@ def _launchers(edition: str) -> list[str]:
     if edition in (FULL, CLAUDE):
         files.append("scripts/run-hook.sh")
     if edition == FULL:
-        files.append("scripts/install.sh")
+        files.extend(["scripts/install.sh", "scripts/verify_doctor.py"])
     if os.name == "nt" and edition in (FULL, CLAUDE, CODEX):
         files.extend(["scripts/run-python.cmd", "scripts/run-cli.cmd", "scripts/run-mcp.cmd"])
         if edition != CODEX:

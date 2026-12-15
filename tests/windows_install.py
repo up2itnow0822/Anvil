@@ -18,6 +18,16 @@ HOST_PATHS = {
     "claude": (".claude/plugins/local/anvil", ".claude/plugin_data/anvil"),
     "cursor": (".cursor/plugins/anvil", ".cursor/plugin_data/anvil"),
 }
+HOST_CONFIGS = {
+    "antigravity": ("mcp_config.json", "core", "hooks.json"),
+    "claude": (".mcp.json", "anvil", "hooks/hooks.json"),
+    "cursor": ("mcp.json", "anvil", "platform/cursor/hooks.json"),
+}
+HOOK_EVENTS = {
+    "antigravity": ("session-start", "pre-invocation", "pre-tool-use", "post-tool-use", "stop"),
+    "claude": ("session-start", "pre-tool-use", "post-tool-use", "stop"),
+    "cursor": ("pre-tool-use", "post-tool-use"),
+}
 TOOLS = {
     "anvil_map", "anvil_quality", "anvil_security", "anvil_uat", "anvil_ship",
     "anvil_market", "anvil_state", "anvil_doctor",
@@ -103,15 +113,80 @@ class WindowsInstallTests(unittest.TestCase):
             f"{target} {action}", timeout=90, expected_exit=expected_exit,
         )
 
-    def _doctor(self, target: str, dest: Path, data: Path) -> None:
-        report = json.loads(self._install(target, "doctor"))
+    def _doctor(self, target: str, dest: Path, data: Path, *, via_mcp: bool = False) -> None:
+        if via_mcp:
+            (report,) = self._mcp(target, dest, {}, tool="anvil_doctor")
+        else:
+            report = json.loads(self._install(target, "doctor"))
         self.assertEqual(report["status"], "pass", report)
+        self.assertEqual((report["distribution"], report["host"]), ("full", target), report)
         self.assertEqual(Path(report["plugin_root"]).resolve(), dest.resolve())
         self.assertEqual(Path(report["data_dir"]).resolve(), data.resolve())
+        self.assertTrue(report["invariants"]["pass"], report)
         self.assertTrue(report["mcp_handshake"]["pass"], report)
         self.assertEqual(report["mcp_handshake"]["tool_count"], len(TOOLS))
+        self.assertCountEqual(report["mcp_handshake"]["tool_names"], TOOLS)
         self.assertTrue(report["hooks_contract"]["pass"], report)
+        cases = report["hooks_contract"]["cases"]
+        self.assertCountEqual([case["event"] for case in cases], HOOK_EVENTS[target])
+        for case in cases:
+            self.assertTrue(case["pass"], case)
+            denied = target == "claude" and case["event"] == "pre-tool-use"
+            self.assertEqual(case["exit_code"], 2 if denied else 0, case)
         self.assertEqual(report["sqlite_health"]["quick_check"], "ok")
+
+    def _reject_damaged_config(self, target: str, dest: Path, relative: str, damaged: bytes) -> None:
+        path = dest / relative
+        original = path.read_bytes()
+        self.assertNotEqual(original, damaged)
+        try:
+            path.write_bytes(damaged)
+            report = json.loads(self._install(target, "doctor", expected_exit=1))
+            self.assertEqual(report["status"], "fail", report)
+            self.assertEqual((report["distribution"], report["host"]), ("full", target), report)
+            self.assertEqual(Path(report["plugin_root"]).resolve(), dest.resolve())
+            self.assertFalse(report["invariants"]["pass"], report)
+            issues = "\n".join(report["invariants"]["issues"]).replace("\\", "/")
+            self.assertIn(relative, issues, report)
+            self.assertEqual(path.read_bytes(), damaged)
+        finally:
+            path.write_bytes(original)
+
+    def _check_host_diagnostics(self, target: str, dest: Path, data: Path) -> None:
+        mcp_path, server, hooks_path = HOST_CONFIGS[target]
+        config = read_config(dest / mcp_path)
+        args = config["mcpServers"][server]["args"]
+        self.assertEqual(args[-2], "--data-dir")
+        self.assertEqual(Path(args[-1]).resolve(), data.resolve())
+        wrong_data = self.home / "wrong host data"
+        args[-1] = str(wrong_data)
+        self._reject_damaged_config(target, dest, mcp_path, json.dumps(config).encode("utf-8"))
+        self.assertFalse(wrong_data.exists())
+        self._doctor(target, dest, data)
+
+        hooks = (dest / hooks_path).read_bytes()
+        self._reject_damaged_config(target, dest, hooks_path, hooks.replace(b"run-hook.cmd", b"missing-hook.cmd", 1))
+        self._doctor(target, dest, data)
+
+    def _check_direct_cli(self, target: str, dest: Path, data: Path) -> None:
+        launcher = dest / "scripts" / "run-cli.cmd"
+        command = f'"{self.cmd}" /d /s /c ""{launcher}" doctor"'
+        alternate = self.home / "alternate data"
+        for expected, env in ((data, self.env), (alternate, dict(self.env, ANVIL_DATA_DIR=str(alternate)))):
+            report = json.loads(self._run(command, f"{target} direct CLI doctor", env=env))
+            self.assertEqual((report["status"], report["host"]), ("pass", target), report)
+            self.assertEqual(Path(report["plugin_root"]).resolve(), dest.resolve())
+            self.assertEqual(Path(report["data_dir"]).resolve(), expected.resolve())
+
+    def _reject_missing_install(self, target: str, dest: Path) -> None:
+        report = json.loads(self._install(target, "doctor", expected_exit=1))
+        self.assertEqual(report["status"], "fail", report)
+        self.assertEqual(report["host"], target)
+        self.assertEqual(Path(report["plugin_root"]).resolve(), dest.resolve())
+        issues = report.get("invariants", {}).get("issues", [])
+        detail = "\n".join([report.get("error", ""), *issues])
+        self.assertRegex(detail.lower(), r"missing|not installed|not found|does not exist", report)
+        self.assertFalse(dest.exists())
 
     def _mcp_config(self, target: str, dest: Path) -> dict[str, Any]:
         if target == "antigravity":
@@ -121,7 +196,9 @@ class WindowsInstallTests(unittest.TestCase):
         manifest = read_config(dest / ".cursor-plugin" / "plugin.json")
         return read_config(dest / manifest["mcpServers"])["mcpServers"]["anvil"]
 
-    def _mcp(self, target: str, dest: Path, *actions: dict[str, Any]) -> list[dict[str, Any]]:
+    def _mcp(
+        self, target: str, dest: Path, *actions: dict[str, Any], tool: str = "anvil_state",
+    ) -> list[dict[str, Any]]:
         config = self._mcp_config(target, dest)
         env = dict(self.env, **config.get("env", {}))
         requests = [
@@ -135,7 +212,7 @@ class WindowsInstallTests(unittest.TestCase):
         for request_id, arguments in enumerate(actions, 3):
             requests.append({
                 "id": request_id, "method": "tools/call", "params": {
-                    "name": "anvil_state", "arguments": dict(arguments, cwd=str(self.project)),
+                    "name": tool, "arguments": dict(arguments, cwd=str(self.project)),
                 },
             })
         input_text = "".join(json.dumps(dict(message, jsonrpc="2.0")) + "\n" for message in requests)
@@ -210,9 +287,29 @@ class WindowsInstallTests(unittest.TestCase):
             ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", ".ruff_cache", "dist", "evidence"),
         )
         rule_path = Path("rules") / "AGENTS.md"
-        (source / rule_path).unlink()
-        before = {path: path.read_bytes() for path in (dest / rule_path, *retained)}
+        cli = Path("server") / "cli.py"
+        before = {path: path.read_bytes() for path in (dest / rule_path, dest / cli, *retained)}
 
+        # An empty Python module exits zero but cannot diagnose an installed or staged bundle.
+        try:
+            (dest / cli).write_bytes(b"")
+            report = json.loads(self._install("antigravity", "doctor", expected_exit=1))
+            self.assertEqual(report["status"], "fail", report)
+            self.assertEqual(Path(report["plugin_root"]).resolve(), dest.resolve())
+            self.assertIn("server/cli.py", report["error"])
+        finally:
+            (dest / cli).write_bytes(before[dest / cli])
+
+        (source / cli).write_bytes(b"")
+        report = json.loads(self._install("antigravity", "upgrade", source=source, expected_exit=1))
+        self.assertEqual(report["status"], "fail", report)
+        self.assertNotEqual(Path(report["plugin_root"]).resolve(), dest.resolve())
+        self.assertIn("server/cli.py", report["error"])
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertEqual(list(dest.parent.iterdir()), [dest])
+
+        (source / cli).write_bytes(before[dest / cli])
+        (source / rule_path).unlink()
         report = json.loads(self._install("antigravity", "upgrade", source=source, expected_exit=1))
         self.assertEqual(report["status"], "fail", report)
         self.assertIn("Missing rules/AGENTS.md", report["invariants"]["issues"])
@@ -225,7 +322,7 @@ class WindowsInstallTests(unittest.TestCase):
     def _lifecycle(self, target: str) -> None:
         install_rel, data_rel = HOST_PATHS[target]
         dest, data = self.home / install_rel, self.home / data_rel
-        self._install(target, "install")
+        self._install(target.capitalize(), "install")
         self.assertTrue(dest.is_dir(), dest)
         self.assertTrue(data.is_dir(), data)
         marker = data / "keep during upgrade.txt"
@@ -243,6 +340,9 @@ class WindowsInstallTests(unittest.TestCase):
         self.assertEqual(feedback["title"], FEEDBACK_TITLE)
         self._exercise_hook(target, dest)
         self._doctor(target, dest, data)
+        self._doctor(target, dest, data, via_mcp=True)
+        self._check_direct_cli(target, dest, data)
+        self._check_host_diagnostics(target, dest, data)
         if target == "antigravity":
             self._reject_incomplete_antigravity_upgrade(dest, (old_bundle, state, marker))
 
@@ -257,6 +357,7 @@ class WindowsInstallTests(unittest.TestCase):
         state_before_uninstall = state.read_bytes()
         self._install(target, "uninstall")
         self.assertFalse(dest.exists(), dest)
+        self._reject_missing_install(target, dest)
         self.assertEqual(marker.read_text(encoding="utf-8"), "retain this file")
         self.assertEqual(state.read_bytes(), state_before_uninstall)
 
