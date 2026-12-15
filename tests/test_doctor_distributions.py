@@ -201,18 +201,22 @@ class TestDoctorDistributions(unittest.TestCase):
         closed = self.workspace / "closed state"
         closed.mkdir()
         with closing(sqlite3.connect(str(live / "state.sqlite"))) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+            db.execute("PRAGMA wal_autocheckpoint=0")
             self.assertEqual(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0)
             shutil.copyfile(live / "state.sqlite", closed / "state.sqlite")
-            # Hold the original snapshot so the writer cannot checkpoint away the WAL.
-            db.execute("BEGIN")
-            self.assertEqual(db.execute("SELECT count(*) FROM handoffs").fetchone()[0], 1)
-            saved = self.run_cli(bundle, live, "state", "handoff_save", "--content", "Second")
-            self.assertEqual(saved.returncode, 0, saved.stderr)
+            # Keep the writer open so SQLite cannot clean up its WAL on exit.
+            db.execute(
+                "INSERT INTO handoffs(repo_root, conversation_id, content, consumed, created_at) "
+                "SELECT repo_root, 'second', 'Second', 0, created_at FROM handoffs"
+            )
+            db.commit()
             self.assertGreater((live / "state.sqlite-wal").stat().st_size, 0)
+            self.assertEqual((live / "state.sqlite").read_bytes(), (closed / "state.sqlite").read_bytes())
             status, result = self.doctor(bundle, data=live)
             self.assertEqual(status, 0, result)
             self.assertEqual(result["sqlite_health"]["rows"]["handoffs"], 2)
-            self.assertEqual(db.execute("SELECT count(*) FROM handoffs").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM handoffs WHERE consumed=0").fetchone()[0], 2)
         before = (closed / "state.sqlite").read_bytes()
         status, result = self.doctor(bundle, data=closed)
         self.assertEqual(status, 0, result)
