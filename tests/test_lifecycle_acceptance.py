@@ -4,10 +4,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import select
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -16,8 +16,8 @@ from typing import Any
 ANVIL = Path(__file__).resolve().parents[1] / "bin/anvil"
 APP = '''import argparse
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
+from http.server import BaseHTTPRequestHandler
+from socketserver import TCPServer
 
 from units import kibibytes
 
@@ -35,14 +35,13 @@ class Handler(BaseHTTPRequestHandler):
 parser = argparse.ArgumentParser()
 mode = parser.add_mutually_exclusive_group(required=True)
 mode.add_argument("--bytes", type=int)
-mode.add_argument("--serve-once", type=Path)
+mode.add_argument("--serve-once", action="store_true")
 args = parser.parse_args()
 if args.serve_once:
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        server.timeout = 15
-        port_file = args.serve_once.with_suffix(".tmp")
-        port_file.write_text(str(server.server_port))
-        port_file.replace(args.serve_once)
+    # TCPServer binds the loopback socket without a reverse DNS lookup.
+    with TCPServer(("127.0.0.1", 0), Handler) as server:
+        server.timeout = 30
+        print(server.server_address[1], flush=True)
         server.handle_request()
 else:
     print(json.dumps(kibibytes(args.bytes)))
@@ -112,24 +111,21 @@ class TestLifecycleAcceptance(unittest.TestCase):
         return self.commit("Expose the converter through the CLI and HTTP")
 
     def capture_http(self) -> dict[str, Any]:
-        ready = self.repo.parent / "port"
         with subprocess.Popen(
-            [sys.executable, "app.py", "--serve-once", str(ready)], cwd=self.repo, env=self.env,
-            stderr=subprocess.PIPE, text=True,
+            [sys.executable, "app.py", "--serve-once"], cwd=self.repo, env=self.env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         ) as service:
             try:
-                deadline = time.monotonic() + 10
-                while service.poll() is None and time.monotonic() < deadline:
-                    if ready.exists():
-                        url = f"http://127.0.0.1:{int(ready.read_text())}/bytes/3584"
-                        capture = self.cli("uat", "capture_http", "--name", "endpoint", "--url", url)
-                        _, stderr = service.communicate(timeout=5)
-                        self.assertEqual(service.returncode, 0, stderr)
-                        return capture
-                    time.sleep(0.02)
-                if service.poll() is None:
+                if not select.select([service.stdout], [], [], 30)[0]:
                     self.fail("Timed out waiting for the converter to announce its loopback port")
-                self.fail(service.communicate(timeout=5)[1])
+                port = service.stdout.readline().strip()
+                if not port:
+                    self.fail(service.communicate(timeout=5)[1])
+                url = f"http://127.0.0.1:{int(port)}/bytes/3584"
+                capture = self.cli("uat", "capture_http", "--name", "endpoint", "--url", url)
+                _, stderr = service.communicate(timeout=5)
+                self.assertEqual(service.returncode, 0, stderr)
+                return capture
             finally:
                 if service.poll() is None:
                     service.terminate()
