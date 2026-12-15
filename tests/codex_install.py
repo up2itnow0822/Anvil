@@ -117,6 +117,21 @@ class CodexInstallTest(unittest.TestCase):
         self.assertEqual(found[0]["serverInfo"]["version"], version)
         self.assertEqual(set(found[0]["tools"]), TOOLS)
 
+    def check_doctor(self, cache: Path) -> None:
+        data = self.cwd / "doctor-state"
+        report = json.loads(self.run_command(str(cache / "bin" / "anvil"), "doctor", "--data-dir", str(data)))
+        self.assertEqual((report["status"], report.get("distribution")), ("pass", "codex-mcp-plugin"), report)
+        self.assertEqual(Path(report["plugin_root"]).resolve(), cache)
+        self.assertEqual(Path(report["data_dir"]).resolve(), data)
+        self.assertTrue(report["invariants"]["pass"], report)
+        self.assertTrue(report["minimal_path"]["pass"], report)
+        self.assertTrue(report["mcp_handshake"]["pass"], report)
+        self.assertEqual(report["mcp_handshake"]["tool_count"], len(TOOLS))
+        hooks = report["hooks_contract"]
+        self.assertTrue(hooks["pass"], report)
+        self.assertIs(hooks.get("skipped"), True, hooks)
+        self.assertEqual(hooks.get("cases", []), [], hooks)
+
     def test_local_plugin_install_and_uninstall(self) -> None:
         print(self.run_command(self.codex, "--version").strip(), flush=True)
         version = self.build_marketplace()
@@ -132,6 +147,7 @@ class CodexInstallTest(unittest.TestCase):
         self.assertEqual(entry["pluginId"], PLUGIN)
         self.assertTrue(entry["enabled"])
         self.check_discovery(cache, version)
+        self.check_doctor(cache)
         self.plugin("remove", PLUGIN)
         self.assertFalse(cache.exists())
         self.assertEqual(self.plugin("list", "--marketplace", MARKET)["installed"], [])

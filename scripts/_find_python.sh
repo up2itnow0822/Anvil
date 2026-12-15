@@ -38,3 +38,15 @@ find_anvil_python() {
   fi
   return 1
 }
+
+# Load this bundle even when the caller's project has its own server package.
+# Preserve the working directory for tools that default to the current project.
+exec_anvil_module() {
+  interpreter=$1
+  shift
+  exec "$interpreter" -I -B -u -c '
+import runpy, sys
+sys.path.insert(0, sys.argv.pop(1))
+runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)
+' "$@"
+}

@@ -116,6 +116,23 @@ Existing spellings for version changes and command arguments remain available. P
 --allow-dirty    MCP require_clean_git=false
 ```
 
+
+## Distribution diagnostics
+
+Run `./bin/anvil doctor` from a checkout or the unpacked bundle, or call `anvil_doctor` from a running MCP server. Doctor checks the bundle that supplied the runtime. Changing the working directory leaves that bundle selection unchanged.
+
+On macOS and Linux, extract archives with a tool that preserves Unix permissions, such as `unzip`. Python's `ZipFile.extractall` drops the executable bits needed by the CLI and hook launchers.
+
+| Reported distribution | Runtime checks |
+| --- | --- |
+| `full` | CLI, local MCP and Antigravity hooks in the checkout or full installer copy |
+| `claude-plugin` | CLI, local MCP and Claude hooks in the `.plugin` and `.zip` archives |
+| `claude-desktop` | CLI and the MCP entry point in the `.mcpb` extension |
+| `chatgpt-plugin` | CLI and the skills bundled for local inspection |
+| `codex-mcp-plugin` | CLI and the local MCP entry point |
+
+The report marks checks for components an edition omits as `skipped` and explains why in `detail`. Missing required components fail the check. MCP and hook probes use temporary state. Doctor checks the retained SQLite database separately and leaves pending handoffs intact. See the [installation checks](#installation-checks) for host registration coverage.
+
 ## Release versions
 
 Run `./bin/anvil ship version_sync` to inspect static declarations without writing files. Pass `--set-version "$RELEASE"` to apply an explicit SemVer to the declarations. Python package metadata also requires a PEP 440-compatible value.

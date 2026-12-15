@@ -32,9 +32,9 @@ The read-only check and setter now use the same [static declarations](../README.
 
 The CLI and MCP now use one input definition for flags, tool discovery and validation. The same checks apply over stdio and HTTP. UAT lists and HTTP options, release timeouts, manual receipts and handoff controls now have CLI equivalents. Manual receipts are limited to stages outside the built-in engines. [CLI examples](../README.md#architecture--cli) · [UAT parity tests](../tests/test_uat_parity.py) · [State parity tests](../tests/test_state_parity.py)
 
-## Remaining findings
+**P2 · Bundle diagnostics assumed a full Antigravity checkout.** The original doctor required files that other editions intentionally omit. The Codex archive's relative MCP launcher worked from its extracted root and exited 127 from an unrelated directory. The later real Codex install check confirmed host discovery from the installed cache.
 
-1. **P2 · Some bundle diagnostics assume a full Antigravity checkout.** The [doctor](../server/engines/doctor.py) expects root files omitted by design in other distributions. The Codex archive's relative MCP launcher worked from its extracted root and exited 127 from an unrelated directory. Test the working directory chosen by a live host before drawing a conclusion about host support. Split common runtime checks from checks specific to a distribution.
+Doctor now checks the edition that supplied the running command. A separate working directory no longer selects another bundle. The report marks omitted checks as `skipped` with a reason in `detail`. Temporary state protects pending handoffs and keeps probe writes away from retained SQLite, which doctor checks separately. [Edition checks](../README.md#distribution-diagnostics) · [Distribution tests](../tests/test_doctor_distributions.py) · [Codex install check](../tests/codex_install.py)
 
 ## How to verify
 
@@ -50,4 +50,4 @@ python3 scripts/build-dist.py
 
 The tracked [release log](../uat/UAT-LOG.md) names a 40-character revision unavailable in this SHA-256 checkout. Its six captures are ignored by Git. That historical pass cannot be independently reconstructed from the checkout alone. Keep a private, retrievable evidence set for each future release and record the corresponding published commit. Avoid publishing raw transcripts.
 
-The tests exercise real local processes, host-shaped events, and loopback HTTP. Native Windows execution, live host discovery, an actual release deployment and the accuracy of arbitrary external evidence remain unverified. Requirement IDs in test sources establish a reference. Check the test run separately.
+The original review exercised real local processes, host-shaped events, and loopback HTTP. The later installation checks cover native Windows launcher execution and local Claude Code and Codex discovery. An actual release deployment and the accuracy of arbitrary external evidence remain unverified. [Installation coverage](../README.md#installation-checks)
