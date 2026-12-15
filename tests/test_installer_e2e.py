@@ -5,10 +5,12 @@ import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -116,6 +118,17 @@ class TestInstallerE2E(unittest.TestCase):
         self.assertEqual(self.cli.readlink(), self.dest / "bin/anvil")
         self.assertEqual(list(self.dest.parent.iterdir()), [self.dest])
 
+    def test_empty_staged_doctor_cannot_replace_a_working_installation(self) -> None:
+        self.assertEqual(self._install("--install").returncode, 0)
+        original = (self.dest / "server/cli.py").read_bytes()
+        source = self._copy_source("interrupted source")
+        (source / "server/cli.py").write_bytes(b"")
+        failed = self._install("--upgrade", "--doctor", source=source)
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertEqual(json.loads(failed.stdout)["status"], "fail")
+        self.assertEqual((self.dest / "server/cli.py").read_bytes(), original)
+        self.assertEqual(self._install("--doctor-only").returncode, 0)
+
     def test_cli_install_upgrade_and_uninstall_preserve_unrelated_entries(self) -> None:
         self.cli.parent.mkdir(parents=True)
         other = self.root / "other/anvil/bin/anvil"
@@ -191,6 +204,30 @@ class TestInstallerE2E(unittest.TestCase):
                 self.assertTrue(linked.is_symlink())
                 self.assertTrue((linked / "SKILL.md").is_file())
 
+    def test_upgrade_preserves_closed_wal_without_creating_sidecars(self) -> None:
+        installed = self._install("--install")
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        seed = self.root / "seed state"
+        saved = subprocess.run(
+            [str(self.cli), "--data-dir", str(seed), "state", "handoff_save", "--content", "Retain this handoff"],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(saved.returncode, 0, saved.stdout + saved.stderr)
+        source = seed / "state.sqlite"
+        with closing(sqlite3.connect(str(source))) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+            self.assertEqual(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0)
+        # Some SQLite builds keep empty sidecars after closing the last connection.
+        state = self.data_dir / "state.sqlite"
+        shutil.copyfile(source, state)
+        before = state.read_bytes()
+        self.assertEqual(list(self.data_dir.glob("state.sqlite*")), [state])
+        upgrade = self._install("--upgrade", "--doctor")
+        self.assertEqual(upgrade.returncode, 0, upgrade.stdout + upgrade.stderr)
+        self.assertIn("Anvil doctor PASS", upgrade.stdout)
+        self.assertEqual(list(self.data_dir.glob("state.sqlite*")), [state])
+        self.assertEqual(state.read_bytes(), before)
+
     def test_damaged_state_blocks_upgrade(self) -> None:
         installed = self._install("--install")
         self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
@@ -217,6 +254,77 @@ class TestInstallerE2E(unittest.TestCase):
         self.assertEqual(state.read_bytes(), damaged)
         self.assertEqual(metadata.read_bytes(), previous_metadata)
         self.assertTrue(previous_file.is_file())
+
+    def test_view_cannot_substitute_for_required_state_table(self) -> None:
+        self.assertEqual(self._install("--install").returncode, 0)
+        state = self.data_dir / "state.sqlite"
+        with closing(sqlite3.connect(str(state))) as db:
+            db.executescript("""
+                CREATE VIEW receipts AS SELECT 1;
+                CREATE TABLE handoffs(id INTEGER);
+                CREATE TABLE solutions(id INTEGER);
+                CREATE TABLE feedback_queue(id INTEGER);
+            """)
+        before = state.read_bytes()
+        failed = self._install("--upgrade", "--doctor")
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("Missing tables: receipts", failed.stderr)
+        self.assertEqual(state.read_bytes(), before)
+
+    def test_installer_doctor_never_substitutes_checkout_for_missing_target(self) -> None:
+        dest = self.home / ".claude/plugins/local/anvil"
+        for option in ("--doctor-only", "--doctor"):
+            with self.subTest(option=option):
+                missing = self._install(option, "--target", "claude")
+                self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
+                report = json.loads(missing.stdout)
+                self.assertEqual((report["status"], report["host"]), ("fail", "claude"))
+                self.assertEqual(Path(report["plugin_root"]), dest)
+                self.assertIn("not installed", report["error"])
+                self.assertFalse(dest.exists())
+                self.assertFalse((self.home / ".claude/plugin_data/anvil").exists())
+
+    def test_installer_doctor_checks_target_even_when_its_cli_is_damaged(self) -> None:
+        dest = self.home / ".claude/plugins/local/anvil"
+        args = ("--doctor-only", "--target", "claude")
+        self.assertEqual(self._install("--install", "--target", "claude").returncode, 0)
+        healthy = self._install(*args)
+        self.assertEqual(healthy.returncode, 0, healthy.stdout + healthy.stderr)
+        result = json.loads(healthy.stdout)
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(Path(result["plugin_root"]).resolve(), dest.resolve())
+        launcher = dest / "scripts/run-cli.sh"
+        for fault in ("non-executable", "failed", "empty", "missing"):
+            with self.subTest(fault=fault):
+                if fault == "missing":
+                    launcher.unlink()
+                elif fault == "non-executable":
+                    launcher.chmod(0o644)
+                else:
+                    launcher.write_text("#!/bin/sh\nexit " + ("9" if fault == "failed" else "0") + "\n", encoding="utf-8")
+                    launcher.chmod(0o755)
+                damaged = self._install(*args)
+                self.assertEqual(damaged.returncode, 1, damaged.stdout + damaged.stderr)
+                report = json.loads(damaged.stdout)
+                self.assertEqual((report["status"], report["host"]), ("fail", "claude"))
+                self.assertEqual(Path(report["plugin_root"]), dest)
+                self.assertIn("scripts/run-cli.sh", report["error"])
+
+    def test_installer_verifies_host_and_required_checks_in_success_reports(self) -> None:
+        self.assertEqual(self._install("--install").returncode, 0)
+        healthy = self._install("--doctor-only")
+        self.assertEqual(healthy.returncode, 0, healthy.stdout + healthy.stderr)
+        report = json.loads(healthy.stdout)
+        for change in ({"host": "claude"}, {"distribution": "claude-plugin"}, {"invariants": None},
+                       {"mcp_handshake": {"pass": True, "skipped": True}}, {"data_dir": str(self.root)}):
+            with self.subTest(change=change):
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", str(REPO_ROOT / "scripts/verify_doctor.py"),
+                     "antigravity", str(self.dest), str(self.data_dir), "0"],
+                    input=json.dumps({**report, **change}), text=True, capture_output=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)["status"], "fail")
 
     def test_doctor_rejects_a_broken_installed_launcher(self) -> None:
         self.assertEqual(self._install("--install").returncode, 0)

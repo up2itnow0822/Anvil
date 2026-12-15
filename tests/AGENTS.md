@@ -11,6 +11,8 @@ Use temporary roots for mutable state. Keep the default suite runnable without o
 - Check every field and action from MCP discovery against the CLI. Verify matching results and rejection before side effects with real subprocesses, loopback HTTP and SQLite.
 - Exercise version changes only in disposable projects or source copies. Verify independent reads, failed edits and preservation of existing distribution files on rejection.
 - Invoke `windows_install.py` directly on Windows with PowerShell 7. Run MCP and hooks from the installed target configuration with no checkout paths in the environment.
+- Verify installed and staged diagnostics on Antigravity, Claude and Cursor. Check missing targets, damaged commands, recovery and co-installed data paths. Portable layout checks supplement the real Windows lifecycle.
+- Keep the seven-stage acceptance test on a disposable Git project with real CLI and loopback HTTP journeys, clean release gates and a retrievable lesson.
 - Run doctor from each extracted archive with its recorded executable permissions. Check required components, intentional skips, damage diagnostics and preservation of retained data. Include a caller inside a different checkout.
 - Run `claude_install.py` and `codex_install.py` separately with real host binaries. Each needs a temporary home, a local marketplace, doctor from the installed cache and proof of installation and removal. Keep these tests free of logins and model calls.
 

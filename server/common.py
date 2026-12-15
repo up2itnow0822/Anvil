@@ -89,6 +89,31 @@ def plugin_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+HOST_PATHS = {
+    "antigravity": (".gemini/config/plugins/anvil", ".gemini/antigravity/plugin_data/anvil"),
+    "claude": (".claude/plugins/local/anvil", ".claude/plugin_data/anvil"),
+    "cursor": (".cursor/plugins/anvil", ".cursor/plugin_data/anvil"),
+}
+
+
+def installed_host(root: Path, home: Path) -> str:
+    for host, (plugin, _) in HOST_PATHS.items():
+        if root == (home / plugin).resolve():
+            return host
+    return ""
+
+
+def _default_data_dir() -> Path:
+    home = Path.home()
+    host = installed_host(Path(__file__).resolve().parents[1], home)
+    if host:
+        return home / HOST_PATHS[host][1]
+    plugin, data = HOST_PATHS["antigravity"]
+    if (home / data).is_dir() or (home / plugin).is_dir():
+        return home / data
+    return home / ".local/share/anvil"
+
+
 def resolve_data_dir(explicit: Optional[str] = None) -> Path:
     raw = (
         explicit
@@ -96,15 +121,7 @@ def resolve_data_dir(explicit: Optional[str] = None) -> Path:
         or os.environ.get("PLUGIN_DATA")
         or os.environ.get("CLAUDE_PLUGIN_DATA")
     )
-    if raw:
-        path = Path(raw).expanduser().resolve()
-    else:
-        ag_data = (Path.home() / ".gemini" / "antigravity" / "plugin_data" / "anvil").resolve()
-        ag_plugin = (Path.home() / ".gemini" / "config" / "plugins" / "anvil").resolve()
-        if ag_data.is_dir() or ag_plugin.is_dir():
-            path = ag_data
-        else:
-            path = (Path.home() / ".local" / "share" / "anvil").resolve()
+    path = (Path(raw).expanduser() if raw else _default_data_dir()).resolve()
     path.mkdir(parents=True, exist_ok=True)
     return path
 

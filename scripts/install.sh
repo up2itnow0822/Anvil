@@ -1,6 +1,6 @@
 #!/bin/sh
 # Anvil 1-command universal installer, upgrader, uninstaller, and doctor.
-# Usage: ./scripts/install.sh [--install|--upgrade|--uninstall|--check|--doctor] [--target antigravity|workspace|claude|cursor|codex] [--purge-data]
+# Usage: ./scripts/install.sh [--install|--upgrade|--uninstall|--check|--doctor-only] [--doctor] [--target antigravity|workspace|claude|cursor|codex] [--purge-data]
 set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -36,8 +36,8 @@ Usage: ./scripts/install.sh [OPTIONS]
   --upgrade           Upgrade in place + refresh running Antigravity MCP
   --uninstall         Remove installed plugin (keeps data unless --purge-data)
   --check             Compare installed version vs source (0=same, 10=update available, 2=missing)
-  --doctor            Validate the staged bundle before install/upgrade
-  --doctor-only       Run diagnostics only
+  --doctor            Validate the staged bundle before install/upgrade, or check the installed target alone
+  --doctor-only       Check the installed target only (use ./bin/anvil doctor for this checkout)
   --purge-data        Remove persistent SQLite data on --uninstall
   --target <name>     antigravity (default) | workspace | claude | cursor | codex
 EOF
@@ -100,6 +100,17 @@ run_bundle_doctor() {
   PLUGIN_ROOT="$1" PLUGIN_DATA="$2" "$1/scripts/run-cli.sh" doctor --cwd "$1" --data-dir "$2"
 }
 
+verify_bundle_doctor() {
+  # A broken launcher may exit successfully without producing a doctor report.
+  report=""
+  code=1
+  if [ -f "$1/scripts/run-cli.sh" ] && [ -x "$1/scripts/run-cli.sh" ]; then
+    code=0
+    report=$(run_bundle_doctor "$1" "$2") || code=$?
+  fi
+  printf '%s' "$report" | "$PY" -I -B -X utf8 "$SCRIPT_DIR/verify_doctor.py" "$TARGET" "$1" "$2" "$code"
+}
+
 clean_install_stage() {
   if [ -d "$backup" ]; then
     if [ -e "$DEST_DIR" ] || [ -L "$DEST_DIR" ]; then
@@ -146,30 +157,19 @@ copy_bundle() {
     "$staging/scripts/install.sh"
 
   if [ "$RUN_DOCTOR" -eq 1 ]; then
-    if [ -f "$DATA_DIR/state.sqlite" ]; then
-      "$PY" - "$DATA_DIR/state.sqlite" <<'PY'
-import sqlite3
+    if [ -e "$DATA_DIR/state.sqlite" ]; then
+      "$PY" -I -B - "$staging" "$DATA_DIR" <<'PY'
 import sys
-from contextlib import closing
 from pathlib import Path
-
-uri = Path(sys.argv[1]).resolve().as_uri() + "?mode=ro"
-try:
-    with closing(sqlite3.connect(uri, uri=True, timeout=3.0)) as db:
-        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-            sys.exit("anvil install: retained SQLite state failed quick_check")
-        tables = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        missing = {"feedback_queue", "handoffs", "receipts", "solutions"} - tables
-        if missing:
-            sys.exit("anvil install: retained SQLite state is missing tables: " + ", ".join(sorted(missing)))
-except sqlite3.Error as exc:
-    sys.exit(f"anvil install: cannot read retained SQLite state: {exc}")
+sys.path.insert(0, sys.argv[1])
+from server.engines.doctor import verify_retained_state
+verify_retained_state(Path(sys.argv[2]))
 PY
     fi
     validation_data="$work_dir/doctor-data"
     mkdir "$validation_data"
     printf '%s\n' "$PY" > "$validation_data/python_path"
-    ANVIL_DATA_DIR="$validation_data" run_bundle_doctor "$staging" "$validation_data"
+    ANVIL_DATA_DIR="$validation_data" verify_bundle_doctor "$staging" "$validation_data"
   fi
 
   mkdir -p "$DATA_DIR"
@@ -263,11 +263,7 @@ case "$ACTION" in
     exit 10
     ;;
   doctor)
-    if [ -x "$DEST_DIR/scripts/run-cli.sh" ]; then
-      run_bundle_doctor "$DEST_DIR" "$DATA_DIR"
-    else
-      run_bundle_doctor "$SRC_DIR" "$DATA_DIR"
-    fi
+    verify_bundle_doctor "$DEST_DIR" "$DATA_DIR"
     exit $?
     ;;
   uninstall)

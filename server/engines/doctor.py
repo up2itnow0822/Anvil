@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 
 from .. import VERSION
 from ..common import find_cli, resolve_data_dir, run_proc
+from .doctor_hosts import inspect_host
 from .doctor_layout import CHATGPT, CLAUDE, CODEX, DESKTOP, FULL, HOOKS, check_layout, distribution, valid_tools
 
 MULTI_TOOL_IGNORED_FILES = frozenset({".mcp.json", "mcp.json", "AGENTS.md", "hooks/hooks.json"})
@@ -35,6 +36,8 @@ ALLOWED_PROTOJSON_KEYS = {
 
 
 def _skip(edition: str, feature: str) -> Dict[str, Any]:
+    if edition in ("antigravity", "claude", "cursor"):
+        return {"pass": True, "skipped": True, "detail": f"Checking the {edition} installation only"}
     return {"pass": True, "skipped": True, "detail": f"{edition} does not ship {feature}"}
 
 
@@ -181,11 +184,15 @@ def _claude_result(ev: str, code: int, result: Dict[str, Any]) -> bool:
     return code == 0 and result == {}
 
 
-def _hook_result(ev: str, claude: bool, code: int, result: Any) -> bool:
+def _hook_result(ev: str, host: str, code: int, result: Any) -> bool:
     if not isinstance(result, dict):
         return False
-    if claude:
+    if host == "claude":
         return _claude_result(ev, code, result)
+    if host == "cursor":
+        if ev == "pre-tool-use":
+            return code == 0 and result.get("permission") == "deny" and bool(result.get("userMessage"))
+        return code == 0 and result == {"permission": "allow"}
     if code != 0 or not result.keys() <= ALLOWED_PROTOJSON_KEYS[ev]:
         return False
     if ev == "pre-tool-use":
@@ -195,15 +202,15 @@ def _hook_result(ev: str, claude: bool, code: int, result: Any) -> bool:
     return result == {}
 
 
-def _run_one_hook_case(root: Path, env: Dict[str, str], ev: str, payload: Dict[str, Any], claude: bool) -> Dict[str, Any]:
+def _run_one_hook_case(root: Path, env: Dict[str, str], ev: str, payload: Dict[str, Any], host: str) -> Dict[str, Any]:
     t0 = time.monotonic()
     command = [*_probe_command(root, "hook"), ev]
-    if claude:
-        command.extend(["--platform", "claude"])
+    if host != "antigravity":
+        command.extend(["--platform", host])
     code, out, err = run_proc(command, cwd=root, timeout=8, env=env, stdin_text=json.dumps(payload))
     ms = int((time.monotonic() - t0) * 1000)
     try:
-        passed = _hook_result(ev, claude, code, json.loads(out))
+        passed = _hook_result(ev, host, code, json.loads(out))
     except ValueError:
         passed, err = False, "invalid json"
     return {"event": ev, "pass": passed, "exit_code": code, "duration_ms": ms, "stderr": err.strip()[:120]}
@@ -224,16 +231,27 @@ def _hook_payload(name: str, base: Dict[str, Any], claude: bool) -> Dict[str, An
     return payload
 
 
-def _check_synthetic_hooks(root: Path, data_dir: Path, claude: bool) -> Dict[str, Any]:
+def _hook_cases(host: str, data_dir: Path) -> Dict[str, Dict[str, Any]]:
+    if host == "cursor":
+        return {
+            "pre-tool-use": {"cwd": str(data_dir), "command": "git push --force origin main"},
+            "post-tool-use": {"cwd": str(data_dir), "file_path": str(data_dir / "example.txt"), "edits": []},
+        }
+    claude = host == "claude"
+    base = {"cwd": str(data_dir), "session_id" if claude else "conversationId": "doc-1"}
+    return {
+        event: _hook_payload(name, base, claude) for name, event in HOOKS.items()
+        if not (claude and name == "PreInvocation")
+    }
+
+
+def _check_synthetic_hooks(root: Path, data_dir: Path, host: str) -> Dict[str, Any]:
     env = _probe_env(root, data_dir)
     env["ANVIL_SKIP_LIVE_GH"] = "1"
-    base = {"cwd": str(data_dir), "session_id" if claude else "conversationId": "doc-1"}
-    results = []
-    for name, event in HOOKS.items():
-        if claude and name == "PreInvocation":
-            continue
-        payload = _hook_payload(name, base, claude)
-        results.append(_run_one_hook_case(root, env, event, payload, claude))
+    results = [
+        _run_one_hook_case(root, env, event, payload, host)
+        for event, payload in _hook_cases(host, data_dir).items()
+    ]
     return {"pass": all(r["pass"] for r in results), "cases": results}
 
 
@@ -293,33 +311,64 @@ def _check_sqlite_health(data_dir: Path, scratch: Path) -> Dict[str, Any]:
                 ("solutions", "SELECT count(*) FROM solutions"),
                 ("feedback_queue", "SELECT count(*) FROM feedback_queue"),
             )
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            missing = [name for name, _ in table_queries if name not in tables]
+            if missing:
+                return {"pass": False, "exists": True, "error": "Missing tables: " + ", ".join(missing)}
             counts = {name: conn.execute(sql).fetchone()[0] for name, sql in table_queries}
             return {"pass": chk == ("ok",), "exists": True, "quick_check": chk[0] if chk else "unknown", "rows": counts}
     except (OSError, sqlite3.Error) as exc:
         return {"pass": False, "exists": True, "error": str(exc)}
 
 
-def _checks(root: Path, edition: str, data_dir: Path) -> Dict[str, Any]:
-    invariants = check_layout(root, edition)
-    agy_val = _check_agy_validate(root) if edition == FULL else _skip(edition, "an Antigravity plugin")
-    claude_val = _check_claude_validate(root) if edition in (FULL, CLAUDE) else _skip(edition, "a Claude Code plugin")
+def _retained_health(data_dir: Path) -> Dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="anvil-health-") as private:
+        return _check_sqlite_health(data_dir, Path(private))
+
+
+def verify_retained_state(data_dir: Path) -> None:
+    """Reject an unhealthy retained database before either installer swaps bundles."""
+    health = _retained_health(data_dir)
+    if not health["pass"]:
+        reason = health.get("error") or health.get("quick_check")
+        sys.exit(f"anvil install: retained SQLite state failed verification: {reason}")
+
+
+def _validators(root: Path, edition: str, host: str) -> Dict[str, Any]:
+    agy = edition == FULL and host in ("", "antigravity")
+    claude = edition == CLAUDE or (edition == FULL and host in ("", "claude"))
+    return {
+        "agy_validate": _check_agy_validate(root) if agy else _skip(host or edition, "an Antigravity plugin"),
+        "claude_validate": _check_claude_validate(root) if claude else _skip(host or edition, "a Claude Code plugin"),
+    }
+
+
+def _checks(root: Path, edition: str, data_dir: Path, host: str) -> Dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="anvil-doctor-") as tmp:
         scratch = Path(tmp)
         min_path = _check_minimal_path(root, scratch, edition)
         mcp_live = _skip(edition, "local MCP") if edition == CHATGPT else _check_live_mcp_handshake(root, scratch, edition)
         hooks_live = _skip(edition, "hooks")
         if edition in (FULL, CLAUDE):
-            hooks_live = _check_synthetic_hooks(root, scratch, edition == CLAUDE)
-    with tempfile.TemporaryDirectory(prefix="anvil-health-") as private:
-        db_health = _check_sqlite_health(data_dir, Path(private))
+            adapter = "claude" if edition == CLAUDE else host or "antigravity"
+            hooks_live = _check_synthetic_hooks(root, scratch, adapter)
+    db_health = _retained_health(data_dir)
     return {
-        "invariants": invariants,
-        "agy_validate": agy_val,
-        "claude_validate": claude_val,
+        **_validators(root, edition, host),
         "sqlite_health": db_health,
         "minimal_path": min_path,
         "mcp_handshake": mcp_live,
         "hooks_contract": hooks_live,
+    }
+
+
+def _environment() -> Dict[str, Any]:
+    matrix = {cli: bool(find_cli(cli)) for cli in TIER1_CLIS}
+    return {
+        "cli_on_path": shutil.which("anvil") or "",
+        "tier1_cli_present": [k for k, v in matrix.items() if v],
+        "tier1_cli_missing": [k for k, v in matrix.items() if not v],
+        "local_skills_advisory": _audit_local_skills(),
     }
 
 
@@ -328,20 +377,22 @@ def run_doctor(cwd: Optional[str] = None, data_dir: Optional[Path] = None) -> Di
     root = Path(__file__).resolve().parents[2]
     edition = distribution(root)
     d_dir = resolve_data_dir(str(data_dir) if data_dir else None)
-    checks = _checks(root, edition, d_dir)
+    layout = check_layout(root, edition)
+    host = inspect_host(root, Path.home(), layout["issues"]) if edition == FULL else ""
+    layout["pass"] = not layout["issues"]
+    checks = {"invariants": layout, **_checks(root, edition, d_dir, host)}
     mcp_live = checks["mcp_handshake"]
-    cli_matrix = {cli: bool(find_cli(cli)) for cli in TIER1_CLIS}
+    environment = _environment()
+    present = len(environment["tier1_cli_present"])
     overall = all(check["pass"] for check in checks.values())
     mcp_summary = "skipped" if mcp_live.get("skipped") else f"{mcp_live.get('tool_count', 0)} tools"
     return {
         "distribution": edition,
+        **({"host": host} if host else {}),
         "status": "pass" if overall else "fail",
         "plugin_root": str(root),
         "data_dir": str(d_dir),
-        "cli_on_path": shutil.which("anvil") or "",
         **checks,
-        "tier1_cli_present": [k for k, v in cli_matrix.items() if v],
-        "tier1_cli_missing": [k for k, v in cli_matrix.items() if not v],
-        "local_skills_advisory": _audit_local_skills(),
-        "summary": f"Anvil doctor {'PASS' if overall else 'FAIL'} ({edition}, root={root.name}, MCP={mcp_summary}, Tier1={sum(cli_matrix.values())}/{len(cli_matrix)} CLIs).",
+        **environment,
+        "summary": f"Anvil doctor {'PASS' if overall else 'FAIL'} ({edition}, root={root.name}, MCP={mcp_summary}, Tier1={present}/{len(TIER1_CLIS)} CLIs).",
     }
