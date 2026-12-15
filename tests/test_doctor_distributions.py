@@ -203,12 +203,16 @@ class TestDoctorDistributions(unittest.TestCase):
         with closing(sqlite3.connect(str(live / "state.sqlite"))) as db:
             self.assertEqual(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0)
             shutil.copyfile(live / "state.sqlite", closed / "state.sqlite")
+            # Hold the original snapshot so the writer cannot checkpoint away the WAL.
+            db.execute("BEGIN")
+            self.assertEqual(db.execute("SELECT count(*) FROM handoffs").fetchone()[0], 1)
             saved = self.run_cli(bundle, live, "state", "handoff_save", "--content", "Second")
             self.assertEqual(saved.returncode, 0, saved.stderr)
             self.assertGreater((live / "state.sqlite-wal").stat().st_size, 0)
             status, result = self.doctor(bundle, data=live)
             self.assertEqual(status, 0, result)
             self.assertEqual(result["sqlite_health"]["rows"]["handoffs"], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM handoffs").fetchone()[0], 1)
         before = (closed / "state.sqlite").read_bytes()
         status, result = self.doctor(bundle, data=closed)
         self.assertEqual(status, 0, result)
