@@ -1,6 +1,9 @@
 """Diff-ratcheted code quality orchestrator + Tier 1 linter merger."""
 from __future__ import annotations
 
+import os
+import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -14,9 +17,18 @@ from .quality_ast import (
     detect_clones,
     detect_import_cycles,
 )
-from .tier1_adapters import run_tier1_quality_linters
+from .quality_adapters import JS, run_tier1_quality_linters
 
-QUALITY_EXTS = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go", ".rs")
+QUALITY_EXTS = (".py", *JS, ".go", ".rs")
+
+
+def _git_path_output(repo: Path, *args: str) -> Optional[str]:
+    # Text mode rewrites carriage returns in Git's literal NUL-delimited paths.
+    try:
+        proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return os.fsdecode(proc.stdout) if proc.returncode == 0 else None
 
 
 def _parse_diff_status(out: str, changed: Set[str], created: Set[str]) -> None:
@@ -42,17 +54,44 @@ def _git_changed_info(repo: Path, base_ref: Optional[str] = None) -> Tuple[Set[s
     changed: Set[str] = set()
     created: Set[str] = set()
     if base_ref:
-        code, out, _ = run_proc(["git", "diff", "--name-status", "-z", "--no-renames", f"{base_ref}...HEAD", "--"], cwd=repo, timeout=8)
-        if code == 0:
-            _parse_diff_status(out, changed, created)
-    code, out, _ = run_proc(["git", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], cwd=repo, timeout=8)
-    if code == 0:
-        _parse_porcelain_status(out, changed, created)
+        out = _git_path_output(repo, "diff", "--name-status", "-z", "--no-renames",
+                               "--end-of-options", f"{base_ref}...HEAD", "--")
+        if out is None:
+            return set(), set()
+        _parse_diff_status(out, changed, created)
+    out = _git_path_output(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+    if out is None:
+        return set(), set()
+    _parse_porcelain_status(out, changed, created)
     return changed, created
 
 
+def _diff_source_paths(repo: Path, all_files: List[Path], changed: Set[str]) -> Dict[Path, str]:
+    # Git on macOS can precompose names that directory enumeration leaves decomposed.
+    by_path = {f.relative_to(repo).as_posix(): f for f in all_files}
+    exact = changed & by_path.keys()
+    matched = {by_path[rel]: rel for rel in exact}
+    aliases: Dict[str, List[str]] = {}
+    for git_rel in sorted(changed - exact):
+        aliases.setdefault(unicodedata.normalize("NFC", git_rel), []).append(git_rel)
+    if not aliases:
+        return matched
+    for rel, fpath in by_path.items():
+        if rel in exact:
+            continue
+        for git_rel in aliases.get(unicodedata.normalize("NFC", rel), ()):
+            try:
+                # Distinct look-alikes stay distinct on filesystems that allow both names.
+                if os.path.samestat(fpath.lstat(), (repo / git_rel).lstat()):
+                    matched[fpath] = git_rel
+                    break
+            except OSError:
+                continue
+    return matched
+
+
 def _git_old_file(repo: Path, rel: str, base_ref: Optional[str] = None) -> str:
-    code, out, _ = run_proc(["git", "show", f"{base_ref or 'HEAD'}:{rel}"], cwd=repo, timeout=5)
+    code, out, _ = run_proc(["git", "show", "--end-of-options", f"{base_ref or 'HEAD'}:{rel}"], cwd=repo, timeout=5)
     return out if code == 0 else ""
 
 
@@ -102,16 +141,17 @@ def _partition_python_issues(
 def _evaluate_file(
     repo: Path,
     fpath: Path,
-    is_new: bool,
+    old_git_path: Optional[str],
     base_ref: Optional[str],
     cfg: Dict[str, Any],
 ) -> Tuple[Optional[Tuple[str, str]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    rel = str(fpath.relative_to(repo))
+    rel = fpath.relative_to(repo).as_posix()
     try:
         text = fpath.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return None, [], []
-    old_text = "" if is_new else _git_old_file(repo, rel, base_ref)
+    is_new = old_git_path is None
+    old_text = "" if is_new else _git_old_file(repo, old_git_path, base_ref)
     blocking, debt = _check_file_loc_and_mocks(fpath, rel, text, old_text, is_new, cfg)
     limits = cfg["quality"]
     if fpath.suffix == ".py":
@@ -130,19 +170,22 @@ def _build_quality_result(
     repo: Path,
     effective_scope: str,
     target_count: int,
-    tier1_used: List[str],
+    runs: Dict[str, dict],
     blocking: List[Dict[str, Any]],
     legacy_debt: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
+    used = [name for name, run in runs.items() if run["status"] == "complete"]
+    failed = [name for name, run in runs.items() if run["status"] == "incomplete"]
+    detail = f" Incomplete analyzers: {', '.join(failed)}." if failed else ""
     high_count = sum(1 for i in blocking if i["severity"] == "high")
     med_count = sum(1 for i in blocking if i["severity"] == "medium")
     status = "fail" if high_count > 0 else ("warn" if med_count > 0 else "pass")
     return {
         "status": status, "scope": effective_scope, "head_sha": git_head_sha(repo),
-        "files_scanned": target_count, "tier1_tools_merged": tier1_used,
+        "files_scanned": target_count, "tier1_tools_merged": used, "tier1_runs": runs,
         "counts": {"blocking_high": high_count, "blocking_medium": med_count, "blocking_total": len(blocking), "legacy_debt_queued": len(legacy_debt)},
         "findings": blocking, "legacy_debt": legacy_debt,
-        "summary": f"Quality {status.upper()} ({effective_scope}): {target_count} files scanned, {high_count} high, {med_count} medium, {len(legacy_debt)} legacy debt.",
+        "summary": f"Quality {status.upper()} ({effective_scope}): {target_count} files scanned, {high_count} high, {med_count} medium, {len(legacy_debt)} legacy debt.{detail}",
     }
 
 
@@ -157,15 +200,18 @@ def run_quality_check(
     repo = resolve_repo_root(cwd)
     cfg = load_config(repo)
     all_files = iter_source_files(repo, QUALITY_EXTS)
-    changed_set, created_set = _git_changed_info(repo, base_ref)
-    use_diff = scope == "diff" and bool(changed_set)
-    target_files = [f for f in all_files if f.relative_to(repo).as_posix() in changed_set] if use_diff else all_files
+    changed_set, created_set = _git_changed_info(repo, base_ref) if scope == "diff" else (set(), set())
+    use_diff = bool(changed_set)
+    diff_paths = _diff_source_paths(repo, all_files, changed_set) if use_diff else {}
+    target_files = [f for f in all_files if f in diff_paths] if use_diff else all_files
 
     blocking: List[Dict[str, Any]] = []
     legacy_debt: List[Dict[str, Any]] = []
     file_texts: List[Tuple[str, str]] = []
     for fpath in target_files:
-        ft, f_block, f_debt = _evaluate_file(repo, fpath, (not use_diff) or (fpath.relative_to(repo).as_posix() in created_set), base_ref, cfg)
+        git_rel = diff_paths.get(fpath)
+        old_git_path = None if git_rel in created_set else git_rel
+        ft, f_block, f_debt = _evaluate_file(repo, fpath, old_git_path, base_ref, cfg)
         if ft:
             file_texts.append(ft)
         blocking.extend(f_block)
@@ -173,11 +219,11 @@ def run_quality_check(
 
     blocking.extend(detect_import_cycles(repo, all_files))
     blocking.extend(detect_clones(file_texts, int(cfg["quality"].get("minCloneLines", 8))))
-    tier1_used, tier1_findings = run_tier1_quality_linters(repo, target_files)
+    runs, tier1_findings = run_tier1_quality_linters(repo, target_files, all_files, changed_set if use_diff else set())
     blocking.extend(tier1_findings)
     legacy_debt.extend(check_dox_drift(repo))
 
-    result = _build_quality_result(repo, "diff" if use_diff else "full", len(target_files), tier1_used, blocking, legacy_debt)
+    result = _build_quality_result(repo, "diff" if use_diff else "full", len(target_files), runs, blocking, legacy_debt)
     if record_receipt:
         result["receipt_digest"] = StateDB(data_dir).record_receipt(repo, "quality", result["status"], result["summary"], result)["digest"]
     return result

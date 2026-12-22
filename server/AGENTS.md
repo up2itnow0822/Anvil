@@ -14,6 +14,7 @@ The runtime owns argument mapping, protocol framing, hook translation and SQLite
 - Resolve repository and data paths through `common.py`. Use the repository root and revision together when reading receipts.
 - Use the installed runtime's host path to select default state for Antigravity, Claude and Cursor. Explicit data paths and host-provided environment variables take precedence across launchers.
 - Preserve each host's event-specific output shape. Only consume pending context on a delivery path.
+- Context alerts use measured input and cache counts from the final 64 KiB of the transcript. A lower bound can trigger an alert. Only a complete reading can lower the alert level or rearm it. Keep the follow-up invocation path free of transcript and database work.
 
 ## Work Guidance
 Exercise state transitions across real process boundaries with isolated data directories.

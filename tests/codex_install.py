@@ -23,6 +23,8 @@ TOOLS = {f"anvil_{name}" for name in ("map", "quality", "security", "uat", "ship
 
 def rpc(process: subprocess.Popen, request_id: int, method: str, **params: Any) -> dict:
     """Keep stdin open through discovery and ignore unrelated status notifications."""
+    if process.stdin is None or process.stdout is None:
+        raise RuntimeError("Codex discovery needs both stdio pipes")
     request = {"method": method, "params": params, "id": request_id}
     process.stdin.write((json.dumps(request) + "\n").encode())
     deadline = time.monotonic() + 35
@@ -43,7 +45,8 @@ def rpc(process: subprocess.Popen, request_id: int, method: str, **params: Any) 
 class CodexInstallTest(unittest.TestCase):
     def setUp(self) -> None:
         executable = os.environ.get("CODEX_BIN") or shutil.which("codex")
-        self.assertTrue(executable and Path(executable).is_absolute(), "Set CODEX_BIN or put codex on PATH")
+        if not executable or not Path(executable).is_absolute():
+            self.fail("Set CODEX_BIN or put codex on PATH")
         self.codex = str(Path(executable).resolve())
         temp = tempfile.TemporaryDirectory(prefix="anvil codex ")
         self.addCleanup(temp.cleanup)
@@ -98,6 +101,8 @@ class CodexInstallTest(unittest.TestCase):
             try:
                 info = rpc(process, 1, "initialize", clientInfo={"name": "anvil-install", "version": "1"})
                 self.assertEqual(Path(info["codexHome"]).resolve(), self.config)
+                if process.stdin is None:
+                    self.fail("Missing Codex input pipe")
                 process.stdin.write(b'{"method":"initialized","params":{}}\n')
                 skills = rpc(process, 2, "skills/list", forceReload=True)["data"][0]
                 servers = rpc(process, 3, "mcpServerStatus/list")["data"]

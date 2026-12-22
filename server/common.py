@@ -164,7 +164,7 @@ def git_dirty_files(repo_root: Path) -> List[str]:
 def run_proc(
     cmd: Sequence[str],
     cwd: Optional[Path] = None,
-    timeout: int = DEFAULT_TIMEOUT_SEC,
+    timeout: float = DEFAULT_TIMEOUT_SEC,
     env: Optional[Dict[str, str]] = None,
     stdin_text: Optional[str] = None,
 ) -> Tuple[int, str, str]:
@@ -183,7 +183,7 @@ def run_proc(
     except subprocess.TimeoutExpired as exc:
         out = exc.stdout if isinstance(exc.stdout, str) else ""
         err = exc.stderr if isinstance(exc.stderr, str) else ""
-        return 124, out, (err + f"\nTimed out after {timeout}s").strip()
+        return 124, out, f"{err}\nTimed out after {timeout}s".strip()
     except OSError as exc:
         return 127, "", str(exc)
 

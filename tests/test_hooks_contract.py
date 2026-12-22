@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -13,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 class TestHooksContract(unittest.TestCase):
     def _hook_env(self, data_dir: Path) -> dict:
-        return {
+        env = {
             "HOME": str(Path.home()),
             "PATH": "/usr/bin:/bin",
             "PLUGIN_ROOT": str(REPO_ROOT),
@@ -22,6 +23,9 @@ class TestHooksContract(unittest.TestCase):
             "ANVIL_SKIP_LIVE_GH": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
+        if "ANVIL_PYTHON" in os.environ:
+            env["ANVIL_PYTHON"] = os.environ["ANVIL_PYTHON"]
+        return env
 
     def _run_hook(self, event: str, payload: dict, data_dir: Path, platform: str = "antigravity") -> tuple:
         cmd = ["/bin/sh", str(REPO_ROOT / "scripts" / "run-hook.sh"), event]
@@ -178,6 +182,86 @@ class TestHooksContract(unittest.TestCase):
             msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("125k tokens", msg)
             self.assertIn("cache 96%", msg)
+
+    def _notice(self, root: Path, *records: dict) -> str:
+        transcript = root / "transcript.jsonl"
+        transcript.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+        code, out, _, err = self._run_hook(
+            "pre-invocation",
+            {"conversationId": "usage", "invocationNum": 0, "transcriptPath": str(transcript), "cwd": str(root)},
+            root / "data",
+        )
+        self.assertEqual((code, err), (0, ""))
+        return out["injectSteps"][0]["systemMessage"]["systemMessage"] if out else ""
+
+    def test_measured_usage_rearms_alert_after_a_low_sample(self) -> None:
+        # REQ-011: the same conversation can cross the handoff threshold twice.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            high = {"input_tokens": 125000}
+            self.assertIn("Context alert", self._notice(root, high))
+            self.assertEqual(self._notice(root, {"tool_output": "x" * 610000}), "")
+            self.assertEqual(self._notice(root, high), "")
+            self.assertEqual(self._notice(root, {"input_tokens": 55}), "")
+            self.assertIn("Context alert", self._notice(root, high))
+
+    def test_tool_bytes_alone_cannot_supply_a_context_sample(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tool_output = {"tool_output": "x" * 610000}
+            self.assertEqual(self._notice(root, {"input_tokens": 5}, tool_output), "")
+            self.assertEqual(self._notice(root, {"input_tokens": 125000}, tool_output), "")
+
+    def test_nested_usage_includes_cache_writes_in_total_only(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            usage = {"input_tokens": 5000, "cache_read_input_tokens": 110000, "cache_creation_input_tokens": 10000}
+            msg = self._notice(Path(td), {"type": "assistant", "message": {"usage": usage}})
+            self.assertIn("125k tokens, cache 88%", msg)
+
+    def test_null_optional_counts_preserve_proven_context_alerts(self) -> None:
+        partial_usage = {"input_tokens": 5000, "cache_read_input_tokens": 120000, "cache_creation_input_tokens": None}
+        cases = (
+            {"input_tokens": 125000, "cache_read_tokens": None},
+            {"usage": {"input_tokens": 125000, "cache_read_input_tokens": None}},
+            {"message": {"usage": partial_usage}},
+        )
+        for record in cases:
+            with self.subTest(record=record), tempfile.TemporaryDirectory() as td:
+                msg = self._notice(Path(td), record)
+                self.assertIn("Context alert (at least 125k tokens)", msg)
+                self.assertNotIn("%", msg)
+
+    def test_partial_usage_cannot_lower_or_rearm_a_context_band(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            partial_warn = {"input_tokens": 85000, "cache_read_tokens": None}
+            high = {"input_tokens": 125000, "cache_read_tokens": None}
+            low = {"input_tokens": 55}
+            partial_low = {"input_tokens": 55, "cache_read_tokens": None}
+            msg = self._notice(root, partial_warn)
+            self.assertIn("Context gauge: at least 85k tokens (warning threshold reached)", msg)
+            self.assertEqual(self._notice(root, low, partial_low), "")
+            self.assertEqual(self._notice(root, partial_warn), "")
+            self.assertIn("Context alert", self._notice(root, high))
+            self.assertEqual(self._notice(root, partial_warn), "")
+            self.assertEqual(self._notice(root, low, partial_low), "")
+            self.assertEqual(self._notice(root, high), "")
+            self.assertEqual(self._notice(root, low), "")
+            self.assertIn("Context alert", self._notice(root, high))
+
+    def test_invalid_optional_counts_skip_the_sample_without_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            msg = self._notice(
+                Path(td), {"usage": {"input_tokens": 85000}},
+                {"input_tokens": 101000, "cache_read_tokens": -1},
+                {"input_tokens": True, "cache_read_tokens": 120000},
+                {"usage": {"input_tokens": 101000, "cache_creation_input_tokens": False}},
+                {"usage": {"input_tokens": 10, "cache_read_input_tokens": "unavailable"}},
+                {"usage": {"input_tokens": 101000, "cache_read_input_tokens": None, "cache_creation_input_tokens": -1}},
+                {"input_tokens": None, "cache_read_tokens": 125000},
+            )
+            self.assertIn("85k tokens", msg)
+            self.assertNotIn("cache", msg)
 
 
 if __name__ == "__main__":

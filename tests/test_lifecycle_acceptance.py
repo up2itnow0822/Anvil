@@ -116,6 +116,8 @@ class TestLifecycleAcceptance(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         ) as service:
             try:
+                if service.stdout is None:
+                    self.fail("Missing converter output pipe")
                 if not select.select([service.stdout], [], [], 30)[0]:
                     self.fail("Timed out waiting for the converter to announce its loopback port")
                 port = service.stdout.readline().strip()

@@ -102,8 +102,11 @@ class TestGuardsAndSecurity(unittest.TestCase):
             # Live installed plugin hook shims must be denied; other files require force_ask
             live_dir = repo / "live-anvil"
             live_dir.mkdir()
-            self.assertEqual(check_self_protection(str(live_dir / "scripts" / "run-hook.sh"), installed_dir=live_dir)["decision"], "deny")
-            self.assertEqual(check_self_protection(str(live_dir / "rules" / "AGENTS.md"), installed_dir=live_dir)["decision"], "force_ask")
+            for name, expected in (("scripts/run-hook.sh", "deny"), ("rules/AGENTS.md", "force_ask")):
+                decision = check_self_protection(str(live_dir / name), installed_dir=live_dir)
+                if decision is None:
+                    self.fail(f"No protection decision for {name}")
+                self.assertEqual(decision["decision"], expected)
 
     def test_mcp_guard_blocks_pascalcase_and_snakecase_calls(self) -> None:
         fake_gh = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"

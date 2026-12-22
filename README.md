@@ -1,6 +1,6 @@
 # Anvil
 
-**Full-lifecycle engineering plugin (`v1.2.0`) for Antigravity, Claude Code, Cursor, and Codex.**
+**Full-lifecycle engineering plugin (`v1.3.0`) for Antigravity, Claude Code, Cursor, and Codex.**
 
 Anvil unifies all 7 product engineering stages—**Research → Plan → Build → Review & UAT → Ship → Market → Maintain**—behind a zero-dependency Python 3.9+ stdlib MCP/CLI toolbelt, fast deterministic lifecycle hooks, and strict anti-bloat invariants.
 
@@ -50,13 +50,14 @@ Use `-Action upgrade` to validate a replacement before switching bundles. Ordina
 
 ## Installation checks
 
-The [CI workflow](.github/workflows/ci.yml) runs three installation checks in addition to the standard test matrix. Each uses temporary profiles. The two Linux jobs verify pinned host archives from GitHub Releases, then run offline without signing in or making model requests.
+The [CI workflow](.github/workflows/ci.yml) runs three installation checks and a packaged analyzer check alongside the standard test matrix. Each uses temporary profiles. The Linux host jobs verify pinned archives from GitHub Releases, then run offline without signing in or making model requests.
 
 | Environment | Local command | What it verifies |
 | --- | --- | --- |
 | Native Windows with PowerShell 7 | `python tests/windows_install.py -v` | Installs all three targets in paths with spaces, exercises the installed MCP and hook commands, runs doctor and checks upgrade and uninstall. A broken upgrade must preserve the working installation. |
 | Claude Code on Linux or macOS | `python3 tests/claude_install.py -v` | Registers the local marketplace, installs and validates the cached plugin, runs the installed CLI and declared MCP command, then removes the plugin and marketplace. |
 | Codex on Linux or macOS | `python3 tests/codex_install.py -v` | Installs the built ZIP through a temporary local marketplace. Codex must report 11 enabled skills from its cache and all eight tools from the running MCP server before uninstall. |
+| Packaged quality tools on Linux or macOS | `ANVIL_BIN=/absolute/path/to/bin/anvil python3 tests/quality_tools.py -v` | Checks the CLI with Node, Ruff, Biome, ESLint, TypeScript and Pyright on PATH. CI uses the extracted Codex ZIP and locks in `tests/analyzers/`. |
 
 Set `CLAUDE_BIN` or `CODEX_BIN` to the absolute path of the matching executable if it is outside PATH. Windows coverage exercises the adapter commands directly. Desktop application registration for Antigravity and Cursor remains a separate check.
 
@@ -116,6 +117,16 @@ Existing spellings for version changes and command arguments remain available. P
 --allow-dirty    MCP require_clean_git=false
 ```
 
+
+## Reading quality results
+
+`anvil quality` uses the Git diff by default and falls back to a full scan if no usable change set is available. Use `--scope full` for release checks. The built-in Python checks need no extra packages.
+
+Read `tier1_runs` to see which optional tools ran. A missing tool is `skipped`. A timeout, unreadable report or failed batch is `incomplete` and fails the quality receipt. Earlier findings remain visible. A `complete` run can still report errors. The `submitted_files` count includes paths the analyzer may exclude under its own configuration.
+
+Ruff, Biome, ESLint and Pyright receive matching paths in batches. Editing a recognized tool configuration widens that tool's selection to all matching source files. TypeScript checks discovered `tsconfig.json` projects and their references even in diff mode. Put the compiler on PATH or in the repository root's `node_modules/.bin`. Anvil disables Ruff fixes and keeps compiler state out of the checkout. When declarations for a referenced package are missing or stale, run the project's normal build and repeat quality.
+
+Context alerts use measured input and cache counts in the final 64 KiB of the transcript. A missing measurement produces no alert. If a cache count is null, the hook can still report a lower bound. A complete reading below the threshold rearms the alert.
 
 ## Distribution diagnostics
 
