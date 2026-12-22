@@ -1,6 +1,7 @@
 """Zero-mock tests for Boy-Scout diff-ratchet quality gate, clones, cycles, and PageRank repo_map (REQ-004)."""
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import unittest
@@ -45,10 +46,11 @@ class TestQualityRatchetAndMap(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             _git(repo, "init", "-b", "main")
+            _git(repo, "config", "core.precomposeunicode", "true")
             _git(repo, "config", "user.name", "Quality Test")
             _git(repo, "config", "user.email", "diff@example.invalid")
             _git(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "baseline")
-            module = repo / "new folder" / "café -> parser.py"
+            module = repo / "new folder" / "cafe\u0301 -> parser.py"
             module.parent.mkdir()
             module.write_text("if (\n", encoding="utf-8")
             for phase in ("untracked", "committed"):
@@ -61,6 +63,90 @@ class TestQualityRatchetAndMap(unittest.TestCase):
                     self.assertEqual(result["scope"], "diff")
                     self.assertEqual(result["files_scanned"], 1)
                     self.assertIn("syntax-error", {f["rule"] for f in result["findings"]})
+
+    def test_diff_reads_git_spelling_for_legacy_debt(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "core.precomposeunicode", "true")
+            _git(repo, "config", "user.name", "Quality Test")
+            _git(repo, "config", "user.email", "diff@example.invalid")
+            _git(repo, "config", "commit.gpgsign", "false")
+            module = repo / "cafe\u0301.py"
+            legacy = "def legacy(value):\n" + "".join(f"    if value == {i}:\n        return {i}\n" for i in range(15))
+            module.write_text(legacy + "    return -1\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "existing debt")
+            module.write_text(legacy + "    return -2\n", encoding="utf-8")
+
+            for base_ref in (None, "HEAD^"):
+                with self.subTest(base_ref=base_ref):
+                    if base_ref:
+                        _git(repo, "commit", "-am", "edit existing file")
+                    result = run_quality_check(cwd=td, base_ref=base_ref, record_receipt=False)
+                    self.assertEqual((result["scope"], result["files_scanned"]), ("diff", 1), result)
+                    self.assertFalse(any(d["rule"] == "complexity" for d in result["findings"]))
+                    self.assertIn((module.name, "complexity"), [(d["file"], d["rule"]) for d in result["legacy_debt"]])
+
+    def test_diff_keeps_distinct_unicode_files_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            composed = repo / "caf\u00e9.py"
+            composed.write_text("if (\n", encoding="utf-8")
+            decomposed = repo / "cafe\u0301.py"
+            if decomposed.exists():
+                self.skipTest("This filesystem resolves the two names to the same entry.")
+            _git(repo, "config", "core.precomposeunicode", "false")
+            _git(repo, "config", "user.name", "Quality Test")
+            _git(repo, "config", "user.email", "diff@example.invalid")
+            _git(repo, "config", "commit.gpgsign", "false")
+            _git(repo, "add", "--", composed.name)
+            _git(repo, "commit", "-m", "unmodified module")
+            decomposed.write_text("amount = 1\n", encoding="utf-8")
+            result = run_quality_check(cwd=td, record_receipt=False)
+            self.assertEqual((result["scope"], result["files_scanned"]), ("diff", 1), result)
+            self.assertNotEqual(result["status"], "fail", result)
+
+            _git(repo, "add", "--", decomposed.name)
+            _git(repo, "commit", "-m", "distinct second module")
+            composed.unlink()
+            result = run_quality_check(cwd=td, record_receipt=False)
+            self.assertEqual((result["scope"], result["files_scanned"]), ("diff", 0), result)
+
+    @unittest.skipIf(os.name == "nt", "Windows does not support file names containing carriage returns.")
+    def test_diff_preserves_line_breaks_with_git_color_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "color.status", "always")
+            _git(repo, "config", "color.diff", "always")
+            _git(repo, "-c", "user.name=Quality", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "baseline")
+            name = "draft\r\n parser.py"
+            (repo / name).write_text("if (\n", encoding="utf-8")
+            for base_ref in (None, "HEAD^"):
+                with self.subTest(base_ref=base_ref):
+                    if base_ref:
+                        _git(repo, "add", ".")
+                        _git(repo, "-c", "user.name=Quality", "-c", "user.email=test@example.invalid",
+                             "-c", "commit.gpgsign=false", "commit", "-m", "syntax error")
+                    result = run_quality_check(cwd=td, base_ref=base_ref, record_receipt=False)
+                    self.assertEqual((result["scope"], result["files_scanned"]), ("diff", 1), result)
+                    self.assertIn((name, "syntax-error"), [(d["file"], d["rule"]) for d in result["findings"]])
+
+    def test_invalid_base_uses_full_scope_even_with_worktree_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            (repo / "invalid.py").write_text("if (\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "-c", "user.name=Quality", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "-m", "committed syntax error")
+            (repo / "README.md").write_text("# Project\n", encoding="utf-8")
+            result = run_quality_check(cwd=td, base_ref="missing-base", record_receipt=False)
+            self.assertEqual((result["scope"], result["files_scanned"]), ("full", 1), result)
+            self.assertEqual(result["status"], "fail", result)
 
     def test_detects_import_cycles_clones_and_builds_pagerank_map(self) -> None:
         with tempfile.TemporaryDirectory() as td:

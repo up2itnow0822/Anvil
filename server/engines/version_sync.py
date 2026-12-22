@@ -22,7 +22,6 @@ MARKETPLACE = ".claude-plugin/marketplace.json"
 RUNTIME = "server/__init__.py"
 TOML = "pyproject.toml"
 CANDIDATES = (*PLUGINS, "package.json", MARKETPLACE, RUNTIME, TOML)
-JSON_SPACE = re.compile(r"[ \t\r\n]*")
 NUMBER = r"(?:0|[1-9][0-9]*)"
 SEMVER = re.compile(
     rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?"
@@ -62,6 +61,12 @@ def _invalid_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON constant {value}")
 
 
+def _skip_json_space(text: str, offset: int) -> int:
+    while offset < len(text) and text[offset] in " \t\r\n":
+        offset += 1
+    return offset
+
+
 def _json_field(text: str, offset: int, key: Any) -> int:
     """Locate a validated object member or array item without reformatting JSON."""
     decoder = json.JSONDecoder()
@@ -69,12 +74,12 @@ def _json_field(text: str, offset: int, key: Any) -> int:
     cursor = offset + 1
     index = 0
     while cursor < len(text):
-        cursor = JSON_SPACE.match(text, cursor).end()
+        cursor = _skip_json_space(text, cursor)
         name = index
         if is_object:
             name, cursor = decoder.raw_decode(text, cursor)
             cursor = text.index(":", cursor) + 1
-            cursor = JSON_SPACE.match(text, cursor).end()
+            cursor = _skip_json_space(text, cursor)
         if name == key:
             return cursor
         _, cursor = decoder.raw_decode(text, cursor)
@@ -106,7 +111,7 @@ def _json_version(text: str, data: dict, index: Optional[int]) -> Optional[Decla
     if "version" not in item:
         return None
     version = _validate(item["version"])
-    cursor = JSON_SPACE.match(text, 0).end()
+    cursor = _skip_json_space(text, 0)
     if index is not None:
         cursor = _json_field(text, _json_field(text, cursor, "plugins"), index)
     start = _json_field(text, cursor, "version")

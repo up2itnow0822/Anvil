@@ -55,7 +55,9 @@ def _send(proto_out: Any, obj: Dict[str, Any]) -> None:
 def _handle_request(req: Dict[str, Any], data_dir: Path) -> Optional[Dict[str, Any]]:
     method = req.get("method")
     req_id = req.get("id")
-    params = req.get("params") if isinstance(req.get("params"), dict) else {}
+    params = req.get("params")
+    if not isinstance(params, dict):
+        params = {}
 
     # Notifications have no id and MUST NOT receive a response
     if req_id is None:

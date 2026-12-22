@@ -29,8 +29,8 @@ class _AnvilHTTPServer(ThreadingHTTPServer):
 class _MCPRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt: str, *args: Any) -> None:
-        sys.stderr.write(f"[anvil-mcp-http] {self.address_string()} - {fmt % args}\n")
+    def log_message(self, format: str, *args: Any) -> None:
+        sys.stderr.write(f"[anvil-mcp-http] {self.address_string()} - {format % args}\n")
 
     def _send_json(self, code: int, payload: Optional[Dict[str, Any]], close: bool = False) -> None:
         body = b"" if payload is None else json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")

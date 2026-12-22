@@ -26,7 +26,8 @@ HOOKS = {"SessionStart", "PreToolUse", "PostToolUse", "Stop"}
 class ClaudeInstallTest(unittest.TestCase):
     def setUp(self) -> None:
         binary = os.environ.get("CLAUDE_BIN") or shutil.which("claude")
-        self.assertTrue(binary and Path(binary).is_absolute(), "Set CLAUDE_BIN to an absolute Claude Code path or put it on PATH")
+        if not binary or not Path(binary).is_absolute():
+            self.fail("Set CLAUDE_BIN to an absolute Claude Code path or put it on PATH")
         self.claude = str(Path(binary).resolve())
         self.assertTrue(os.access(self.claude, os.X_OK), f"Claude Code is not executable: {self.claude}")
 

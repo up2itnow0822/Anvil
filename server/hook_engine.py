@@ -8,7 +8,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 READONLY_PROMPT_RE = re.compile(r"^\s*(?:/?(?:ue:)?goal|/?anvil-ue)\s+(?:status|pause|clear)\b", re.IGNORECASE)
 
@@ -25,7 +25,11 @@ def _parse_goal_summary(repo_root: Path) -> Optional[Dict[str, Any]]:
     text = goal_file.read_text(encoding="utf-8", errors="ignore")
     if "<!-- ue:goal v1 -->" not in text:
         return None
-    field = lambda name: (re.search(rf"(?m)^\*\*{re.escape(name)}:\*\*\s*(.+)$", text) or [None, ""])[1].strip()  # noqa: E731
+
+    def field(name: str) -> str:
+        match = re.search(rf"(?m)^\*\*{re.escape(name)}:\*\*\s*(.+)$", text)
+        return match[1].strip() if match else ""
+
     title_m = re.search(r"(?m)^#\s+Goal:\s*(.+)$", text)
     version = field("Current version")
     unchecked: List[str] = []
@@ -107,61 +111,99 @@ def _handle_session_start(payload: Dict[str, Any], platform_name: str) -> Dict[s
     return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
 
 
-def _extract_tokens_from_entry(obj: Dict[str, Any]) -> Optional[Tuple[int, int]]:
-    inp = obj.get("input_tokens")
-    cache = obj.get("cache_read_tokens", 0)
-    if isinstance(inp, int):
-        return inp + (cache if isinstance(cache, int) else 0), (cache if isinstance(cache, int) else 0)
-    usage = obj.get("usage")
-    if isinstance(usage, dict) and isinstance(usage.get("input_tokens"), int):
-        c_in = int(usage.get("cache_read_input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
-        return int(usage["input_tokens"]) + c_in, int(usage.get("cache_read_input_tokens") or 0)
-    return None
+class TranscriptUsage(NamedTuple):
+    tokens: int
+    cache_pct: Optional[int]
+    is_lower_bound: bool
 
 
-def _read_exact_transcript_usage(path: Path) -> Tuple[int, Optional[int]]:
-    """Read exact active tokens + cache hit % from last 64KB of transcript.jsonl; fallback cleanly."""
+def _usage_from_counts(input_tokens: Any, cache_read: Any, cache_creation: Any) -> Optional[TranscriptUsage]:
+    if type(input_tokens) is not int or input_tokens < 0:
+        return None
+    if any(n is not None and (type(n) is not int or n < 0) for n in (cache_read, cache_creation)):
+        return None
+    tokens = input_tokens + (cache_read or 0) + (cache_creation or 0)
+    if cache_read is None or cache_creation is None:
+        return TranscriptUsage(tokens, None, True)
+    cache_pct = cache_read * 100 // tokens if cache_read else None
+    return TranscriptUsage(tokens, cache_pct, False)
+
+
+def _extract_tokens_from_entry(obj: Dict[str, Any]) -> Optional[TranscriptUsage]:
+    if "input_tokens" in obj:
+        return _usage_from_counts(obj["input_tokens"], obj.get("cache_read_tokens", 0), 0)
+    message = obj.get("message")
+    usage = message.get("usage") if isinstance(message, dict) else None
+    usage = obj.get("usage", usage)
+    if not isinstance(usage, dict):
+        return None
+    return _usage_from_counts(
+        usage.get("input_tokens"), usage.get("cache_read_input_tokens", 0), usage.get("cache_creation_input_tokens", 0)
+    )
+
+
+def _read_transcript_usage(path: Path) -> Optional[TranscriptUsage]:
+    """Use the latest valid usage record in the bounded transcript tail."""
+    limit = 64 * 1024
     try:
-        size = path.stat().st_size
         with path.open("rb") as fh:
-            fh.seek(max(0, size - 65536))
-            tail = fh.read().decode("utf-8", errors="ignore")
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - limit - 1))
+            tail = fh.read(limit + 1)
     except OSError:
-        return 0, None
+        return None
+    if size > limit:
+        # Include one preceding byte so a record starting exactly at the boundary survives.
+        tail = tail.partition(b"\n")[2]
     for line in reversed(tail.splitlines()):
-        if "input_tokens" not in line:
+        if b"input_tokens" not in line:
             continue
         try:
             obj = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
-        if isinstance(obj, dict):
-            parsed = _extract_tokens_from_entry(obj)
-            if parsed is not None:
-                total, cached = parsed
-                pct = int((cached * 100) / total) if total > 0 and cached > 0 else None
-                return total, pct
-    return size // 6, None
+        parsed = _extract_tokens_from_entry(obj) if isinstance(obj, dict) else None
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _format_context_notice(bucket: str, sample: TranscriptUsage) -> str:
+    tokens, cache_pct, is_lower_bound = sample
+    token_label = f"{tokens // 1000}k tokens"
+    if is_lower_bound:
+        token_label = f"at least {token_label}"
+    elif cache_pct is not None:
+        token_label = f"{token_label}, cache {cache_pct}%"
+    if bucket == "handoff":
+        return f"[anvil] Context alert ({token_label}): save a handoff with `anvil_state(action='handoff_save')`."
+    status = "warning threshold reached" if is_lower_bound else "approaching handoff threshold"
+    return f"[anvil] Context gauge: {token_label} ({status})."
 
 
 def _context_bucket_notice(payload: Dict[str, Any], conv_state: Dict[str, Any]) -> Optional[str]:
     transcript = payload.get("transcriptPath")
-    if not transcript or not Path(transcript).is_file():
+    if not isinstance(transcript, str) or not Path(transcript).is_file():
         return None
     from .common import load_config, resolve_repo_root
 
-    est_tokens, cache_pct = _read_exact_transcript_usage(Path(transcript))
+    sample = _read_transcript_usage(Path(transcript))
+    if sample is None:
+        return None
     relay_cfg = load_config(resolve_repo_root(_resolve_cwd(payload) or None)).get("contextRelay", {})
     warn_tok = int(relay_cfg.get("warnTokens", 80000))
     handoff_tok = int(relay_cfg.get("handoffTokens", 100000))
-    bucket = "handoff" if est_tokens >= handoff_tok else ("warn" if est_tokens >= warn_tok else "ok")
-    if bucket == "ok" or conv_state.get("ctxBucket") == bucket:
+    bucket = "handoff" if sample.tokens >= handoff_tok else ("warn" if sample.tokens >= warn_tok else "ok")
+    previous_bucket = conv_state.get("ctxBucket")
+    if previous_bucket == bucket:
+        return None
+    # A lower bound can prove a threshold crossing but cannot rearm a band.
+    if sample.is_lower_bound and (bucket == "ok" or previous_bucket == "handoff"):
         return None
     conv_state["ctxBucket"] = bucket
-    cache_tag = f", cache {cache_pct}%" if cache_pct is not None else ""
-    if bucket == "handoff":
-        return f"[anvil] Context alert ({est_tokens // 1000}k tokens{cache_tag}): save a handoff with `anvil_state(action='handoff_save')`."
-    return f"[anvil] Context gauge: {est_tokens // 1000}k tokens{cache_tag} (approaching handoff threshold)."
+    if bucket == "ok":
+        return None
+    return _format_context_notice(bucket, sample)
 
 
 def _handle_pre_invocation(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -173,7 +215,9 @@ def _handle_pre_invocation(payload: Dict[str, Any]) -> Dict[str, Any]:
     conv_id = str(payload.get("conversationId", "default"))
     state_path = _hook_state_file(payload)
     state = _load_json_dict(state_path)
-    conv_state = state.get(conv_id) if isinstance(state.get(conv_id), dict) else {}
+    conv_state = state.get(conv_id)
+    if not isinstance(conv_state, dict):
+        conv_state = {}
     conv_state["readonlyPrompt"] = bool(READONLY_PROMPT_RE.match(str(payload.get("lastUserInput", ""))))
 
     notices: List[str] = []
@@ -194,7 +238,9 @@ def _handle_pre_invocation(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _extract_tool_call(payload: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
-    tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+    tc = payload.get("toolCall")
+    if not isinstance(tc, dict):
+        tc = {}
     name = str(tc.get("name") or payload.get("tool_name") or "")
     raw_args = tc.get("args") if isinstance(tc.get("args"), dict) else payload.get("tool_input")
     args = raw_args if isinstance(raw_args, dict) else {}
@@ -268,7 +314,9 @@ def _handle_stop(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not dirty:
         return {}
     verify_cfg = load_config(repo).get("verify")
-    verify_cmd = str(verify_cfg.get("command", "")).strip() if isinstance(verify_cfg, dict) else ""
+    if not isinstance(verify_cfg, dict):
+        verify_cfg = {}
+    verify_cmd = str(verify_cfg.get("command", "")).strip()
     if verify_cmd:
         timeout = min(int(verify_cfg.get("timeoutSec", 120)), 180)
         code, out, err = run_proc(["/bin/sh", "-c", verify_cmd], cwd=repo, timeout=timeout)

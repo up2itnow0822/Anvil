@@ -173,7 +173,8 @@ def detect_clones(files: List[Tuple[str, str]], min_lines: int = 8) -> List[Dict
                 seen[digest] = (rel, start_line)
                 continue
             prev_file, prev_line = seen[digest]
-            pair = tuple(sorted((f"{prev_file}:{prev_line}", f"{rel}:{start_line}")))
+            first, second = sorted((f"{prev_file}:{prev_line}", f"{rel}:{start_line}"))
+            pair = (first, second)
             if (prev_file == rel and abs(start_line - prev_line) < min_lines) or pair in reported:
                 continue
             reported.add(pair)

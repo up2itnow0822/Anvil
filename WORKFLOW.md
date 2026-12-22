@@ -1,5 +1,15 @@
-# Workflow: Reproducible release evidence
+# Workflow: Accurate analyzer results and context alerts
 **Status:** verifying
+
+## v1.3 verification
+- [x] Reproduce the missing diagnostics and hook failures using installed Anvil 1.2.0.
+- [x] Verify batch processing, failed runs, project file preservation and measured alerts with fresh fixtures. Real hook calls covered a second threshold crossing, partial readings and large tool output.
+- [x] Reproduce stale declarations and missing checks in composite solutions. The compiler's dry run now flags a necessary rebuild. The ordinary project build confirmed the type error. The 14 real-tool tests passed on TypeScript 5.9, 6.0 and 7.1.
+- [x] Verify Git baseline reads on macOS. The separate-name test passed on Linux along with the other 13 quality tests.
+- [x] Repeat independent engineering review. The reviewer confirmed that stale declarations now fail the receipt, a fresh build passes and the check preserves outputs.
+- [ ] Check both Python versions, packages, real hosts, independent review and merge checks. Verify the primary upgrade.
+
+## Reproducible release evidence
 
 The candidate workflow keeps the product revision, check recording revision and release commit distinct. Use the [release guide](docs/release-evidence.md) to reproduce the handoff. The [goal](GOAL.md) tracks version acceptance and operating reviews.
 
@@ -9,7 +19,7 @@ The candidate workflow keeps the product revision, check recording revision and 
 - [x] Verify a clean-room upgrade and its retained state. The installed CLI and eight-tool MCP server passed doctor. Both local host tests passed offline.
 - [x] Repeat independent engineering review after correcting committed requirement coverage, branch-specific receipts and archive naming. See the [goal record](GOAL.md#work-log).
 - [x] Pass 127 tests on each of Python 3.9.6 and 3.14.10, including five extracted editions. Validate all five distribution checksums.
-- [ ] Confirm current PR checks and the upgraded primary installation. External assessment belongs to the release owner.
+- [x] Confirm [PR #8](https://github.com/up2itnow0822/Anvil/pull/8), seven successful main jobs and the upgraded primary installation. External assessment belongs to the release owner.
 
 ## Original v1.0 workflow
 **Status:** complete

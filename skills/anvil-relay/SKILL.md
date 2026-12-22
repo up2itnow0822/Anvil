@@ -7,7 +7,7 @@ description: >-
 
 # Anvil Context Relay (Handoff & Resume)
 
-Anvil's `PreInvocation` hook monitors transcript size and warns before context rot degrades code quality. Use this skill whenever saving a handoff or resuming in a fresh conversation.
+Anvil's `PreInvocation` hook reads measured usage from the last 64 KiB of the transcript. A notice marked “at least” has an unknown cache count. A complete low reading rearms alerts. If usage is missing or outside that window, the hook stays silent. Save a handoff manually before changing sessions.
 
 ## Saving a Handoff
 1. Gather exact ground truth first: run `anvil_state(action="status")` and `git status --short` + `git rev-parse --short HEAD`.

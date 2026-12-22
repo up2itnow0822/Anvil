@@ -106,10 +106,43 @@ jobs:
             /usr/bin/env -i PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" "$HOST_VAR=$HOST_BIN" \
             /usr/bin/python3 -W error::ResourceWarning "$TEST_FILE" -v
 
+  quality-tools:
+    name: Packaged quality tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Prepare locked tools outside the checkout
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/analyzers"
+          mkdir "$tools"
+          cp tests/analyzers/package*.json "$tools/"
+          npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund
+          python3 -m venv "$tools/python"
+          "$tools/python/bin/python" -m pip install --no-deps --only-binary=:all: --require-hashes -r tests/analyzers/ruff-linux.txt
+      - name: Run installed analyzer regressions offline
+        shell: bash
+        run: |
+          python3 scripts/build-dist.py --out-dir "$RUNNER_TEMP/dist"
+          unzip -q "$RUNNER_TEMP"/dist/anvil-codex-mcp-plugin-*.zip -d "$RUNNER_TEMP/plugin"
+          tools="$RUNNER_TEMP/analyzers"
+          mkdir "$RUNNER_TEMP/home"
+          sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/home" PATH="$tools/node_modules/.bin:$tools/python/bin:$PATH" \
+            ANVIL_BIN="$RUNNER_TEMP/plugin/bin/anvil" TMPDIR="$RUNNER_TEMP" \
+            /usr/bin/python3 -W error::ResourceWarning tests/quality_tools.py -v
+
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: [verify, windows-install, host-install]
+    needs: [verify, windows-install, host-install, quality-tools]
     if: ${{ always() }}
     steps:
       - name: Require every verification and installation job to pass
@@ -117,4 +150,4 @@ jobs:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           printf '%s\n' "$RESULTS"
-          jq -e 'length == 3 and all(.[]; . == "success")' <<< "$RESULTS"
+          jq -e 'length == 4 and all(.[]; . == "success")' <<< "$RESULTS"

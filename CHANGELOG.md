@@ -2,6 +2,12 @@
 
 All notable changes to `anvil` are documented in this file.
 
+## [1.3.0] - 2026-12-22
+### Changed
+- Quality checks submit all selected paths to Ruff, Biome, ESLint and Pyright. TypeScript checks project configurations and references. An incomplete run fails the receipt and retains diagnostics from earlier batches.
+- Anvil disables Ruff fixes and directs incremental compiler state outside the project. The packaged CLI is tested against real analyzer binaries.
+- Context alerts use token measurements, label incomplete cache totals and rearm after a complete low reading.
+
 ## [1.2.0] - 2026-12-22
 ### Added
 - `anvil uat revalidate` checks saved evidence and records the result without rewriting the acceptance log.

@@ -16,6 +16,8 @@ Use temporary roots for mutable state. Keep the default suite runnable without o
 - Verify revalidation with fresh state on a clean records-only commit and after a failed check. Exercise SHA-1 and SHA-256 source export, including archive omissions and altered files.
 - Run doctor from each extracted archive with its recorded executable permissions. Check required components, intentional skips, damage diagnostics and preservation of retained data. Include a caller inside a different checkout.
 - Run `claude_install.py` and `codex_install.py` separately with real host binaries. Each needs a temporary home, a local marketplace, doctor from the installed cache and proof of installation and removal. Keep these tests free of logins and model calls.
+- `quality_tools.py` exercises real analyzer binaries. The Linux job uses the test-only locks in `analyzers/`, a temporary installation outside the checkout and `ANVIL_BIN` from the extracted Codex ZIP. Test missing diagnostics, incomplete runs, recovery and project file preservation.
+- Exercise context thresholds across real invocations. Keep partial, missing and malformed usage records distinct from measured low counts.
 
 ## Work Guidance
 Prove the original failure and include the corresponding successful case.

@@ -13,7 +13,10 @@ Engines own the assessment and its supporting evidence. The parent owns dispatch
 - `uat_revision.py` checks product state at both ends of a built-in capture. A recorded fix requires new passing evidence across the ledger.
 - Shipping requires a Git commit, a readable worktree, fresh stage receipts and a matching ledger digest. A commit recording UAT results must preserve the tested product and the evidence behind the receipt.
 - Base review scope on one clean commit and tree. Export only on request, outside the repository. Verify paths, bytes and executable bits against Git. Neither inventory nor export issues a receipt.
-- Keep optional analyzer integrations separate from the standard-library checks.
+- `quality_adapters.py` owns optional quality tools. Submit the entire selection in bounded batches. A configuration change can widen that tool's selection. Preserve earlier diagnostics and fail the receipt if a selected analyzer cannot complete. Keep source files and compiler outputs intact.
+- Retain Git's literal path spelling for baseline reads. Match Unicode aliases only when they resolve to the same filesystem entry.
+- Run TypeScript against discovered project configurations and their references. Missing declarations or a dependency flagged for rebuild by the compiler's dry run require a project build by the caller. Keep the compiler check read-only.
+- Keep optional security adapters in `tier1_adapters.py`, separate from the standard-library checks.
 - Use `version_sync.py` for manifest inspection, staged edits and verification. Keep `version_toml.py` compatible with Python 3.9. Only edit unambiguous static declarations. Preserve unrelated content, report failed restoration and leave concurrent edits alone. Marketing can use partial evidence. Release gates require a complete scan.
 - `doctor_layout.py` identifies the loaded bundle and checks its required manifests, launchers and content. Keep full, Claude plugin, Desktop MCPB, ChatGPT and Codex requirements aligned with the archive builder.
 - Doctor runs the CLI and applicable MCP and hook probes from the bundle root with a minimal PATH and disposable state. Use known launch commands, check retained SQLite read-only and report omitted checks with `skipped` and `detail`. Preserve native Windows staging and Claude-specific hook output.

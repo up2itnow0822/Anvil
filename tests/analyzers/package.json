@@ -1,0 +1,10 @@
+{
+  "name": "anvil-adapter-tests",
+  "private": true,
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "eslint": "10.12.0",
+    "pyright": "1.1.414",
+    "typescript": "7.1.2"
+  }
+}

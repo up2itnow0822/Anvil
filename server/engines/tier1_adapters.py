@@ -1,14 +1,11 @@
-"""Auto-detected Tier 1 quality and security CLI adapters (ruff, biome, eslint, tsc, pyright, shellcheck, bandit, semgrep, gitleaks, osv-scanner)."""
+"""Optional security CLI adapters. Quality tool reports live in quality_adapters.py."""
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..common import find_cli, run_proc
-
-TSC_ERR_RE = re.compile(r"^(.+?)\((\d+),\d+\):\s+error\s+(TS\d+):\s+(.+)$")
 
 
 def _rel(repo: Path, raw_name: str) -> str:
@@ -26,90 +23,6 @@ def _run_json_cmd(cmd: List[str], repo: Path, timeout: int = 15, ok_codes: Tuple
         return json.loads(out)
     except ValueError:
         return None
-
-
-def _run_ruff(repo: Path, files: List[Path]) -> Tuple[bool, List[Dict[str, Any]]]:
-    py_targets = [str(f) for f in files if f.suffix == ".py"]
-    exe = find_cli("ruff", repo)
-    if not exe or not py_targets:
-        return False, []
-    items = _run_json_cmd([exe, "check", "--output-format", "json", *py_targets[:60]], repo)
-    if not isinstance(items, list):
-        return True, []
-    return True, [
-        {"rule": f"ruff:{it.get('code', 'lint')}", "severity": "medium", "file": _rel(repo, it.get("filename", "")), "line": (it.get("location") or {}).get("row", 1), "message": it.get("message", "Ruff issue"), "remediation": "Run `ruff check --fix`."}
-        for it in items[:30]
-    ]
-
-
-def _run_biome(repo: Path, files: List[Path]) -> Tuple[bool, List[Dict[str, Any]]]:
-    js_targets = [str(f) for f in files if f.suffix in (".js", ".jsx", ".ts", ".tsx", ".mjs")]
-    exe = find_cli("biome", repo)
-    if not exe or not js_targets:
-        return False, []
-    data = _run_json_cmd([exe, "check", "--reporter=json", *js_targets[:40]], repo)
-    diags = (data.get("diagnostics") or [])[:20] if isinstance(data, dict) else []
-    return True, [
-        {"rule": f"biome:{d.get('category', 'lint')}", "severity": "high" if d.get("severity") == "error" else "medium", "file": _rel(repo, ((d.get("location") or {}).get("path") or {}).get("file", "")), "line": 1, "message": d.get("description", "Biome diagnostic"), "remediation": "Run `biome check --write`."}
-        for d in diags
-    ]
-
-
-def _run_eslint(repo: Path, files: List[Path]) -> Tuple[bool, List[Dict[str, Any]]]:
-    js_targets = [str(f) for f in files if f.suffix in (".js", ".jsx", ".ts", ".tsx", ".mjs")]
-    exe = find_cli("eslint", repo)
-    if not exe or not js_targets:
-        return False, []
-    entries = _run_json_cmd([exe, "--format", "json", *js_targets[:40]], repo)
-    if not isinstance(entries, list):
-        return True, []
-    findings: List[Dict[str, Any]] = []
-    for ent in entries:
-        fname = _rel(repo, ent.get("filePath", ""))
-        for msg in (ent.get("messages") or [])[:8]:
-            findings.append({"rule": f"eslint:{msg.get('ruleId') or 'lint'}", "severity": "high" if msg.get("severity") == 2 else "medium", "file": fname, "line": msg.get("line", 1), "message": msg.get("message", "ESLint issue"), "remediation": "Fix ESLint finding."})
-    return True, findings[:25]
-
-
-def _run_tsc(repo: Path, files: List[Path]) -> Tuple[bool, List[Dict[str, Any]]]:
-    if not (repo / "tsconfig.json").is_file() or not any(f.suffix in (".ts", ".tsx") for f in files):
-        return False, []
-    exe = find_cli("tsc", repo)
-    if not exe:
-        return False, []
-    code, out, _ = run_proc([exe, "--noEmit", "--pretty", "false"], cwd=repo, timeout=20)
-    if code == 0:
-        return True, []
-    findings: List[Dict[str, Any]] = []
-    for ln in out.splitlines()[:25]:
-        m = TSC_ERR_RE.match(ln.strip())
-        if m:
-            findings.append({"rule": f"tsc:{m.group(3)}", "severity": "high", "file": _rel(repo, m.group(1)), "line": int(m.group(2)), "message": m.group(4), "remediation": "Fix TypeScript type error."})
-    return True, findings
-
-
-def _run_pyright(repo: Path, files: List[Path]) -> Tuple[bool, List[Dict[str, Any]]]:
-    py_targets = [str(f) for f in files if f.suffix == ".py"]
-    exe = find_cli("pyright", repo)
-    if not exe or not py_targets:
-        return False, []
-    data = _run_json_cmd([exe, "--outputjson", *py_targets[:40]], repo, timeout=20)
-    diags = (data.get("generalDiagnostics") or [])[:20] if isinstance(data, dict) else []
-    return True, [
-        {"rule": f"pyright:{d.get('rule', 'type')}", "severity": "high" if d.get("severity") == "error" else "medium", "file": _rel(repo, d.get("file", "")), "line": ((d.get("range") or {}).get("start") or {}).get("line", 0) + 1, "message": d.get("message", "Pyright issue"), "remediation": "Fix static type error."}
-        for d in diags
-    ]
-
-
-def run_tier1_quality_linters(repo: Path, target_files: List[Path]) -> Tuple[List[str], List[Dict[str, Any]]]:
-    used: List[str] = []
-    findings: List[Dict[str, Any]] = []
-    for name, fn in (("ruff", _run_ruff), ("biome", _run_biome), ("eslint", _run_eslint), ("tsc", _run_tsc), ("pyright", _run_pyright)):
-        ok, items = fn(repo, target_files)
-        if ok:
-            used.append(name)
-            findings.extend(items)
-    return used, findings
 
 
 def _run_shellcheck(repo: Path, files: List[Path]) -> Tuple[bool, List[Dict[str, Any]]]:

@@ -12,6 +12,7 @@ Use this skill before merging PRs, finishing `Standard`/`Full` features, or runn
 ## Steps
 1. **Run Deterministic Tools First (Zero Prose Trust):**
    - Call `anvil_quality(scope="diff")` (or `scope="full"` for audits).
+   - Read `tier1_runs` for the scope and completion of each optional analyzer. Fix an incomplete run and repeat the check. If referenced declarations are missing, use the project's documented build first. Confirm any required tool marked `skipped` is available before relying on its coverage.
    - Call `anvil_security(include_tier1=true)`.
    - Fix all High/Critical deterministic findings before spending critic tokens.
 2. **Launch Independent Fresh-Context Critics (Max 2–3, Never Self-Review):**
