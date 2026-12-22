@@ -319,6 +319,35 @@ class WindowsInstallTests(unittest.TestCase):
         (feedback,) = self._mcp("antigravity", dest, {"action": "feedback_list"})
         self.assertEqual([item["title"] for item in feedback["items"]], [FEEDBACK_TITLE])
 
+    def _large_map(self, target: str, dest: Path) -> tuple[str, list[str]]:
+        # The installed server owns the saved file. The client only needs its ID.
+        folder = self.project / "Library"
+        folder.mkdir()
+        paths = []
+        for number in range(48):
+            module = folder / f"Book{number}.lean"
+            module.write_text(f"def publicationYearForBook{number} : Nat := 2026\n", encoding="utf-8")
+            paths.append(f"Library/{module.name}")
+        preview, = self._mcp(target, dest, {"max_files": len(paths), "focus": "Library/"}, tool="anvil_map")
+        return preview["result_id"], paths
+
+    def _read_map(self, target: str, dest: Path, result_id: str, paths: list[str]) -> None:
+        chunks = []
+        offset = 0
+        while True:
+            page, = self._mcp(target, dest, {"action": "result_read", "result_id": result_id, "offset": offset})
+            self.assertEqual(page["offset"], offset)
+            self.assertTrue(page["chunk"])
+            chunks.append(page["chunk"])
+            offset += len(page["chunk"])
+            if page["next_offset"] is None:
+                self.assertEqual(offset, page["total_bytes"])
+                break
+            self.assertEqual(page["next_offset"], offset)
+            self.assertLess(offset, page["total_bytes"])
+        self.assertGreater(len(chunks), 1)
+        self.assertCountEqual([row["file"] for row in json.loads("".join(chunks))["map"]], paths)
+
     def _lifecycle(self, target: str) -> None:
         install_rel, data_rel = HOST_PATHS[target]
         dest, data = self.home / install_rel, self.home / data_rel
@@ -346,7 +375,9 @@ class WindowsInstallTests(unittest.TestCase):
         if target == "antigravity":
             self._reject_incomplete_antigravity_upgrade(dest, (old_bundle, state, marker))
 
+        saved_map = self._large_map(target, dest)
         self._install(target, "upgrade")
+        self._read_map(target, dest, *saved_map)
         self.assertFalse(old_bundle.exists(), old_bundle)
         self.assertEqual(marker.read_text(encoding="utf-8"), "retain this file")
         feedback_list, *_ = self._mcp(target, dest, {"action": "feedback_list"}, *handoff)

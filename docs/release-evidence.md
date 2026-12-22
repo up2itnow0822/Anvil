@@ -40,7 +40,7 @@ anvil ship changelog
 
    The timeout applies to the command. Exit 124 retains the available output tails. On POSIX the runner terminates its own process group on timeout. Detached processes and children on Windows may outlive the command.
 3. Read `since_sha` and `head_sha` on the changelog. Anvil uses the nearest reachable tag when available or covers the initial history. To select a specific base, pass `--since` and a commit or tag. The range excludes that base and includes HEAD. A valid empty range contains zero entries. Use a complete clone. A shallow checkout or unresolved reference produces an error.
-4. Review the subjects for relevance before publishing. When a response contains `markdown_preview`, the full `markdown` lives in the local JSON at `_spilled_full_output`. Read the file on the host that ran Anvil. A later report has its own path.
+4. Review the subjects for relevance before publishing. When a response contains `markdown_preview`, the full `markdown` lives in the local JSON at `_spilled_full_output`. Read the file on the host that ran Anvil or [retrieve the complete report by ID](../README.md#read-a-large-report-remotely). A later report has its own ID and path.
 
 Neither a smoke run nor a changelog creates a release receipt. See [Git revision ranges](https://git-scm.com/docs/git-log), [Python test discovery](https://docs.python.org/3/library/unittest.html#test-discovery) and [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 

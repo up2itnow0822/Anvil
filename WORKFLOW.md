@@ -1,12 +1,20 @@
-# Workflow: Release checks and decision history
+# Workflow: Project maps and complete results for connected clients
 **Status:** verifying
+
+## v1.5 verification
+- [x] Reproduce incomplete maps, remote report loss and simultaneous first-use failures in the installed version. Check the same cases independently with another model.
+- [x] Matched all 15 Lean and two native C paths to a release inventory. A second model found three ambiguous import cases and a CommonJS directory index. The corrected links agree with TypeScript, Python and Node. Tests cover static path resolution and focused ranks.
+- [x] The installed client recovered all 50 subjects over HTTP after a restart. Every official client mode retrieved a complete 64-file map on both transports. Checked page size, malformed requests, custom statuses and profile boundaries.
+- [x] All 40 simultaneous and eight sequential request pairs retained both receipts after the startup fix. A separate cold and warm test retained 48 receipts and 48 handoffs, each once. A persistent lock failed in 5.05 seconds. Retry after release preserved the existing rows.
+- [x] A different model accepted the corrected implementation. Both real host installers and five package checksums passed. An upgrade from 1.4.0 retained state. Fourteen packaged analyzer tests passed on each local runtime.
+- [ ] Verify the approved merge, main workflow and primary upgrade. Repeat the installed exercises.
 
 ## v1.4 verification
 - [x] Reproduce nine failures with installed 1.3.0. Record the original transcripts outside the product. Exercise a healthy handoff across CLI and MCP restarts.
 - [x] Obtain independent model critiques of release behavior and maintenance workflows. Confirm both against working Git projects and SQLite.
 - [x] Follow up on the independent review with real npm, all-skipped and mixed suites, POSIX workers, Unicode-heavy report previews and CLI options. Earlier integration checks identified a missing helper import during editing. The launcher and full quality check now pass.
 - [x] The installed candidate repeated all nine failing cases successfully. Both real host installs, five package checksums, two sets of 14 analyzer checks and the isolated 1.3.0 upgrade passed. A second model reran 31 focused tests per interpreter and the timed worker control on the frozen implementation.
-- [ ] Resolve review findings, run both Python suites and compare the merged tree with the reviewed tree before upgrading the primary host.
+- [x] Both local suites, the reviewed merge and all eight [main jobs](https://github.com/up2itnow0822/Anvil/actions/runs/51089832309) passed. The primary installation preserved its existing records and passed each release and maintenance trial.
 
 ## v1.3 verification
 - [x] Reproduce the missing diagnostics and hook failures using installed Anvil 1.2.0.

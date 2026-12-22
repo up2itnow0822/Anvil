@@ -139,7 +139,7 @@ Every anti-pattern below is locked down by a **hard, testable architectural inva
 | Anti-Pattern | Hard Architectural Invariant |
 |---|---|
 | **1. Always-On Context Bloat** | **Invariant I-1 (`≤ 3.5 KB` Always-On Rule Cap):** `rules/AGENTS.md` strictly ≤ 80 lines / ≤ 3,500 bytes (~800 tokens). Zero repo overviews or step-by-step runbooks. All playbooks live in lazy `skills/*/SKILL.md` (frontmatter ≤ 1,024 chars). |
-| **2. MCP Tool Bloat** | **Invariant I-2 (`≤ 8` Tools, `≤ 3` Eager):** Single stdio MCP server exposing **8 coarse-grained intent tools** (3 `eager: true`, 5 lazy via `call_mcp_tool`). Responses capped at ≤ 1,500 tokens (full traces spilled to scratch path). Zero `variables` in `mcp_config.json` so installs start enabled immediately. |
+| **2. MCP Tool Bloat** | **Invariant I-2 (`≤ 8` Tools, `≤ 3` Eager):** Single stdio MCP server exposing **8 coarse-grained intent tools** (3 `eager: true`, 5 lazy via `call_mcp_tool`). The implemented budget is 5,800 characters of formatted tool JSON before transport framing. Actual token counts depend on the content and model. Retrieve larger reports by ID. Zero `variables` in `mcp_config.json` so installs start enabled immediately. |
 | **3. One-Size-Fits-All Ceremony** | **Invariant I-3 (Adaptive 3-Track Sizing):** Every task auto-classifies into **Tiny** (1–2 files, ≤50 LOC → zero extra repo files, guardrails + fresh verify only), **Standard** (multi-file feature/refactor → concise `GOAL.md`/`SPEC.md` + diff quality/sec gate + 1 fresh critic + evidence PR), or **Full** (new product/major release → all 7 stages + clean-room install/doctor + UAT ledger + truth-synced GTM + compounding feedback). |
 | **4. Slow / Failing / Path-Fragile Hooks** | **Invariant I-4 (Hard Latency & Minimal-PATH Contract):** `PreInvocation` < 25 ms (instant exit if `invocationNum != 0`); `PreToolUse`/`PostToolUse` < 100 ms local checks (isolated supervisor deadline ONLY on `gh pr merge`); `Stop` strictly guarded by `continuationActive == false && terminationReason == "NO_TOOL_CALL" && fullyIdle == true` and diff-change detection. Pure Python 3.9+ stdlib behind silent minimal-PATH POSIX `/bin/sh` shim (Unix) + `.cmd` shim (Windows); strict camelCase protojson; exit `0`; software fail-closed on parser uncertainty. |
 | **5. Prose-Only Self-Certification** | **Invariant I-5 (Default-FAIL HEAD-Pinned Receipts):** No UAT, security, quality, or ship gate passes on agent prose. Executable Tier 0 stdlib tools (auto-upgraded by detected Tier 1 CLIs) emit SHA-256 receipts pinned to current `git rev-parse HEAD`. |
@@ -221,7 +221,7 @@ anvil/
 
 ### 6.3 The 8 Consolidated MCP/CLI Tools (`mcp_config.json`: 3 Eager, 5 Lazy)
 
-| Tool | Load Mode | Purpose & Output Contract (≤ 1,500 tokens JSON, overflow spilled to scratch) |
+| Tool | Load Mode | Purpose & Output Contract (5,800 characters of tool JSON per preview or page) |
 |---|---|---|
 | `anvil_map` | **Eager** | Ranked ~1K-token structural repo-map, cross-file import/caller graph, and active DOX `AGENTS.md` chain. |
 | `anvil_quality` | **Eager** | Diff-ratcheted quality & architecture gate (LOC, cognitive/cyclomatic complexity, nesting, params, clones, cycles/layer DAG, net-new mocks, `AGENTS.md` drift) with ≤5-line actionable remediation per violation; auto-merges `ruff`/`biome`/`tsc`/`pyright`/`jscpd`/`knip` when present. |

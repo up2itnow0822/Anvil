@@ -2,6 +2,16 @@
 
 All notable changes to `anvil` are documented in this file.
 
+## [1.5.0] - 2026-12-22
+### Added
+- Focused maps retain project-wide ranks and local imports. Maps include Lean modules, C files and headers, and distinguish local modules with similar names.
+- Large reports include a private result ID. Use `anvil state result_read` to read complete JSON through CLI, stdio or HTTP, including after a restart.
+- The eight MCP tools accept the 2026-07-28 request format alongside legacy initialization. HTTP reports that optional event streams are unavailable with status 405.
+
+### Fixed
+- Concurrent clients opening a profile for the first time now wait for temporary SQLite setup locks. Anvil retries only setup operations, leaving each user write to run once.
+- Locked or unreadable SQLite state produces a structured error on the CLI and both MCP transports. Very long custom receipt statuses are flagged in the preview and preserved in the full result.
+
 ## [1.4.0] - 2026-12-22
 ### Fixed
 - Smoke tests use the files committed at Git HEAD. An ignored local file can no longer make a broken package pass. Automatic Python smoke rejects empty and entirely skipped runs. Node projects with a tests directory now use their package script. Timed-out smoke runs preserve output and stop the POSIX process group.

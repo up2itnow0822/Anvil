@@ -65,7 +65,8 @@ class TestInputContract(unittest.TestCase):
             return [flag, '{"X-Name":"test"}'], {"X-Name": "test"}
         if field["type"] == "integer":
             return [flag, "42"], 42
-        sample = {"method": "POST", "url": "http://localhost", "version": "1.2.3"}.get(key, "sample text")
+        sample = {"method": "POST", "url": "http://localhost", "version": "1.2.3",
+                  "result_id": "0" * 32}.get(key, "sample text")
         value = field.get("enum", [sample])[-1]
         return [flag, value], value
 
@@ -79,7 +80,8 @@ class TestInputContract(unittest.TestCase):
             actions = fields.get("action", {}).get("enum", [])
             for action in actions:
                 with self.subTest(tool=cmd, action=action):
-                    extras = ["--url", "http://localhost"] if action == "capture_http" else []
+                    extras = {"capture_http": ["--url", "http://localhost"],
+                              "result_read": ["--result-id", "0" * 32]}.get(action, [])
                     self.assertEqual(self._parsed(cmd, action, *extras)["action"], action)
             for key, field in fields.items():
                 if key == "action":
@@ -143,6 +145,36 @@ class TestInputContract(unittest.TestCase):
             self.assertNotIn("Traceback", result.stderr)
         self.assertFalse((self.root / "uat").exists())
         self.assertFalse((self.data / "state.sqlite").exists())
+
+    def test_database_error_reaches_all_clients_and_preserves_the_profile(self) -> None:
+        self.data.mkdir()
+        db = self.data / "state.sqlite"
+        original = b"not an SQLite file"
+        db.write_bytes(original)
+        cli = self._cli("state", "status")
+        self.assertEqual(cli.returncode, 1)
+        self.assertNotIn("Traceback", cli.stderr)
+        response = json.loads(cli.stdout)
+        self.assertEqual(response["status"], "error")
+        self.assertIn("not a database", response["error"])
+        call = {"method": "tools/call", "params": {"name": "anvil_state", "arguments": {
+            "action": "status", "cwd": str(self.root),
+        }}}
+        stdio = self._stdio(call)[0]
+        self.assertTrue(stdio["isError"])
+        self.assertEqual(stdio["structuredContent"], response)
+        server = create_http_server(port=0, data_dir=str(self.data), auth_token="local-test")
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        self.addCleanup(conn.close)
+        body = json.dumps(dict(call, jsonrpc="2.0", id=1))
+        conn.request("POST", "/mcp", body=body, headers={"Authorization": "Bearer local-test"})
+        reply = conn.getresponse()
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(json.loads(reply.read())["result"], stdio)
+        self.assertEqual(db.read_bytes(), original)
 
     def test_http_bridge_validates_the_same_arguments_as_stdio(self) -> None:
         server = create_http_server(port=0, data_dir=str(self.data), auth_token="local-test")

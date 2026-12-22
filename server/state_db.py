@@ -17,14 +17,12 @@ from .common import (
     scrub_secrets,
     sha256_text,
 )
+from .result_pages import read_result
 from .solution_notes import literal_fts_query, solution_markdown
+from .state_setup import initialize_state
 from .tool_inputs import SQLITE_MAX_INT
 
 SCHEMA_SQL = """
-PRAGMA journal_mode=WAL;
-PRAGMA synchronous=NORMAL;
-PRAGMA busy_timeout=3000;
-
 CREATE TABLE IF NOT EXISTS receipts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     repo_root TEXT NOT NULL,
@@ -120,8 +118,9 @@ class StateDB:
 
     def _init_db(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + 5.0
         with self._connect() as conn:
-            conn.executescript(SCHEMA_SQL)
+            initialize_state(conn, SCHEMA_SQL, deadline)
         try:
             os.chmod(self.db_path, 0o600)
         except OSError:
@@ -403,6 +402,8 @@ def run_state_tool(
     **kwargs: Any,
 ) -> Dict[str, Any]:
     act = (action or "status").strip().lower()
+    if act == "result_read":
+        return read_result(data_dir or resolve_data_dir(), kwargs.get("result_id"), kwargs.get("offset", 0))
     stage = str(kwargs.get("stage", "custom")).strip()
     if act == "record_receipt" and (not stage or stage.lower() in ENGINE_STAGES):
         return {"status": "error", "error": "Use a nonempty manual receipt stage. Engine receipts require the actual check."}
