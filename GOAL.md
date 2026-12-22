@@ -2,10 +2,10 @@
 # Goal: Build `anvil`, the industry's highest-quality full-lifecycle engineering & product plugin
 
 **Status:** active
-**Phase:** waiting-evidence
-**Current version:** v1.1
+**Phase:** build
+**Current version:** v1.2
 **Empty review rounds:** 0
-**Next review:** 2026-12-20 — needs: live multi-project operating evidence on v1.1 (exact token telemetry accuracy, multi-language JS/TS/Go/Rust quality/security usage, and Tier 1 adapter runs)
+**Next review:** none
 **Schedule reviews:** yes
 **Set:** 2026-12-13
 
@@ -19,6 +19,7 @@ Sharpened objective:
 Create and install `anvil`, a native Antigravity-first (and Claude Code / Cursor / Codex / Windows portable) full-lifecycle engineering plugin combining deterministic zero-dependency Python 3.9+ stdlib verification tools (8 MCP/CLI tools), ultra-fast lifecycle hooks, adaptive ceremony sizing (`Tiny`/`Standard`/`Full`), 11 focused progressive-disclosure skills across all 7 stages (`Research → Plan → Build → Test/UAT/Security → Ship → Market → Maintain`), and 3 independent fresh-context specialist critics — built to defeat mega-plugin bloat while dogfooding its own quality, security, and UAT gates.
 
 ## Market map
+- Release evidence (2026-12-22) — [GitHub attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations) identify a build's origin. [in-toto](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) identifies the subject of a statement by digest. [Git archive](https://git-scm.com/docs/git-archive#_attributes) can omit or substitute source. KYA needed a way to hand off the exact committed tree and check its acceptance record without changing the candidate. Anvil now separates these tasks from an independent reviewer's decision.
 - Best of: `obra/superpowers` (~335k★) — fresh verification-before-completion, 4-phase root-cause debugging, worktree isolation; `garrytan/gstack` (~143k★) — adversarial `/office-hours` interrogation, evidence-carrying release receipts, canary inspection; `EveryInc/compound-engineering` (~24k★) — YAML-frontmattered `docs/solutions/` compounding institutional memory; Anthropic official plugins (`pr-review-toolkit`, `code-review`, `security-guidance`, `claude-security`) — `silent-failure-hunter` / `Test Value` specialist lenses, `>=80` confidence filtering, 3-tier defense-in-depth; Trail of Bits + OWASP Agentic 2026 — mandatory `fp-check` reachable exploit verification, slopsquatting & MCP/skill tool-poisoning defense; `github/spec-kit` / `OpenSpec` (~155k★) — EARS requirement traceability & delta specs; `coreyhaines31/marketingskills` — single-source `.agents/product-marketing.md` + SEO/AEO/GEO checklists; Bill's `claude-meta` + synced skills — deterministic 11-module `guardrails`, `ue` `GOAL.md` loop, `context-relay` peak-quality handoffs, evidence-enforced `uat` ledger, `brand-auditor` claim/number ledgers, `dox` `AGENTS.md` contract hierarchy.
 - Combination nobody offers: A single anti-bloat (`<=3.5 KB` always-on rules, 8 coarse-grained MCP tools, adaptive `Tiny`/`Standard`/`Full` ceremony) native Antigravity + cross-platform plugin uniting deterministic diff-ratcheted code-quality & OWASP security gates + mechanically evidence-enforced black-box UAT ledgers + clean-room 1-click install/doctor/upgrade verification + code-truth-verified Stage 6 Marketing/GTM + Stage 7 compounding memory & GC sweeps with zero required paid SaaS APIs and zero missing external CLI dependencies (pure Python 3.9+ stdlib Tier 0 engines auto-upgraded by detected Tier 1 CLIs).
 - Open ground: Closed-loop **code-truth ↔ GTM claim verification** (`anvil_market` mechanically checking README/marketing/CLI-flag/version claims and `llms.txt`/SEO/AEO/analytics against actual code & release receipts), **HEAD-pinned SQLite WAL+FTS5 stage receipts** unifying all 7 stages without 18-file `.lifecycle/` sprawl, **Boy-Scout diff-ratcheted maintainability gates** countering GitClear 2026's +81% duplication / -70% refactoring gap without deadlocking brownfield repos, and **native Antigravity deterministic hooks** with minimal-PATH POSIX+Windows shims and CLI/App version-skew resilience.
@@ -26,7 +27,7 @@ Create and install `anvil`, a native Antigravity-first (and Claude Code / Cursor
 ## Assumptions
 - Primary target platform is Antigravity (installed live to `~/.gemini/config/plugins/anvil`), with conflict-free cross-platform manifests & adapters for Claude Code, Cursor, Codex, and Windows included in the same repository.
 - Zero external paid API keys or global Tier 1 CLIs are required out of the box (verified 24 of 36 common CLIs are not installed on this Mac); pure Python 3.9+ stdlib provides genuine deterministic Tier 0 engines while auto-merging detected Tier 1 CLIs (`ruff`, `bandit`, `shellcheck`, `semgrep`, `gitleaks`, `trivy`, `playwright`, etc.).
-- Local install into `~/.gemini/config/plugins/anvil` is part of turnkey delivery; external publishing (GitHub push, Antigravity Marketplace submission) is held for Bill's approval.
+- Upgrade the existing local installation after verification. Submit project changes through reviewed pull requests and merge only on a passing head. This workflow does not publish a marketplace listing or issue a consumer release.
 - Zero-mocks testing default (matching Bill's standing rule), with `.anvil.json` `"allowMocks": true` escape hatch for projects that genuinely require mocks.
 
 ## Versions
@@ -45,14 +46,24 @@ Create and install `anvil`, a native Antigravity-first (and Claude Code / Cursor
 - [x] **Multi-language JS/TS/Go/Rust quality + security depth & Tier 1 auto-merge adapters:** Brace-block LOC/complexity/nesting in `quality_ast.py`, JS/TS SQL template-literal + `child_process.exec` + path-traversal sinks in `security.py`, and 10 auto-detected Tier 1 adapters (`ruff`, `biome`, `eslint`, `tsc`, `pyright`, `shellcheck`, `bandit`, `semgrep`, `gitleaks`, `osv-scanner`) in `tier1_adapters.py` — evidence: real JS/TS fixture tests in `tests/test_quality_ratchet.py` & `tests/test_guards_security.py` + `anvil quality --scope full` (`0/0/0`, `26` files) & `anvil security` (`0/0/0`, `75` files, `shellcheck` + `bandit` merged) (`UAT-11-02`/`UAT-11-04`, `2026-12-13`).
 - [x] **Enhanced `anvil_doctor` & clean v1.1.0 release:** `anvil_doctor` runs `claude plugin validate`, SQLite WAL `PRAGMA quick_check`, and `PATH` CLI check; all 5 manifests synced to `1.1.0`; `0/0/0` self-quality/security/market, `23/23` tests green on Python 3.14 & 3.9, `6/6` UAT (`100%` EARS `REQ-001`..`REQ-007`), live upgrade verified, and `Anvil Goal Review` scheduled automation created for `2026-12-20 09:00 America/Chicago` — evidence: `uat/UAT-LOG.md` (`4760781682b1`), live `./scripts/install.sh --upgrade --doctor`, `anvil ship preflight` (6/6 PASS), and validated `anvil-goal-review` automation (`2026-12-13`).
 
+### v1.2 — Reproducible release evidence (live: not yet)
+- [x] Recheck acceptance without editing the log. In a clean KYA 2.5.0 checkout at `bb5c6c635017`, the installed candidate validated 12 journeys and 27 requirements. The tree remained clean. See the [reproduction](docs/release-evidence.md#reproduce-the-original-failure).
+- [x] Identify a committed review scope on SHA-1 and SHA-256 repositories. [Source export tests](tests/test_review_scope.py) check omissions, substitutions, path conflicts and executable modes. A separate comparison of all 208 KYA files matched Git byte for byte.
+- [x] Distinguish six local gates from external clearance. [Receipt regressions](tests/test_release_evidence.py) and [transport checks](tests/test_uat_parity.py) exercise the success and rejection paths. The KYA trial passed five gates, lacked a current security receipt and reported independent clearance as `not_evaluated`.
+- [x] Pass both Python suites and all five extracted editions. On 2026-12-22, 127 tests passed on each of Python 3.9.6 and 3.14.10. Both dedicated host tests and the isolated upgrade passed.
+- [ ] Verify the approved PR, main build and installed user journey on the primary host.
+
 ## Review log
 - 2026-12-13 — Pre-v1.0 Adversarial Audit: independent fresh-context auditor refuted initial build with 11 concrete defects (PascalCase `call_mcp_tool` mismatch, `shell_guard` bypasses + `2>&1` FP, `edit_guard` live-script protection & basename bypass, `--upgrade --doctor` flag bug, Windows JSON escape, Cursor bare shell payload, MCP/CLI SQLite split-brain, 47 self-quality hotspots, `uat_ledger` `/etc/hosts` & FAIL-check EARS bypasses, `PreInvocation` 29 ms latency, Criterion 7 completeness). All 11 defects fixed, locked with regression tests (`20/20`), and re-verified clean.
 - 2026-12-13 — round 1: live Antigravity operating evidence (`PreInvocation` fired live; `transcript.jsonl` inspection proved `input_tokens + cache_read_tokens` exactness vs 2.6x naive byte-size error; `~/.local/bin` PATH inspection; Tier 1 adapter & JS/TS/Go/Rust parity audit) → 4 ideas passed evidence test; promoted to `v1.1`.
 
+- 2026-12-22 — round 2. KYA 2.5.0 recorded UAT on a product commit and published the evidence in a later commit. Repeating finalization on the clean release candidate passed 12 checks but changed the log's HEAD line, which then failed preflight. An external service could list the project but could not resolve the source. Its cause is unknown. A second model confirmed the need for a portable committed snapshot, explicit local gate scope and a way to revalidate without rewriting history. Adopt all three for v1.2.
+
 ## Blockers
-*(none — local install is live and active; external GitHub push or Marketplace publication awaits Bill's explicit go-ahead if desired)*
+None for Anvil development. Each consumer owns its independent release decision.
 
 ## Work log
+- 2026-12-22 — Reproduced the records-only failure with Anvil `041590ff2b3b`. A different model reviewed the design and implementation, then reran 30 focused tests on Python 3.9 and 3.14 after corrections for sparse checkouts, committed requirements, receipt ordering and archive path collisions. An isolated 1.1.0 → 1.2.0 upgrade retained the planning receipt. Local Claude Code and Codex installations passed with outbound IP traffic disabled.
 - 2026-12-13 — Phase 1 & 2: 6 parallel online+internal research tracks + adversarial verification confirmed no single existing plugin wins across all 7 stages; designed `anvil` with 10 anti-bloat invariants.
 - 2026-12-13 — Phase 3: Built pure Python 3.9+ stdlib MCP server, CLI, hook engine, SQLite WAL+FTS5 store, 8 deterministic engines, 11 skills, 3 specialist critics, cross-platform manifests, and 1-command installers.
 - 2026-12-13 — Phase 4: Ran independent adversarial audit, fixed all 11 findings (achieving 0/0/0 self-quality, 0/0/0 security, 6 ms `PreInvocation`, 20/20 tests on Python 3.14 & 3.9), recorded 2 Stage 7 `docs/solutions/` FTS5 records, finalized 7/7 UAT ledger (`100%` EARS `REQ-001`..`REQ-007`), upgraded live plugin at `~/.gemini/config/plugins/anvil`, and passed clean-tree `ship preflight` (6/6). Entered `waiting-evidence` until real multi-project sessions accumulate operating evidence.

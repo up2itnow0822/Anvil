@@ -8,12 +8,11 @@ import re
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from ..common import (
     atomic_write_text,
     git_head_sha,
-    iter_source_files,
     resolve_repo_root,
     run_proc,
     scrub_secrets,
@@ -21,9 +20,8 @@ from ..common import (
     sha256_text,
 )
 from ..state_db import StateDB
+from .uat_requirements import REQ_ID_RE, requirement_coverage
 from .uat_revision import capture_revision, product_head, same_product_revision, stamped_revision
-
-REQ_ID_RE = re.compile(r"\bREQ-[A-Z0-9_-]+\b")
 
 
 def _uat_dir(repo: Path) -> Path:
@@ -89,7 +87,7 @@ def _capture_cli(repo: Path, name: str, command: List[str], timeout: int = 30) -
         "status": "ok",
         "exit_code": code,
         "duration_ms": ms,
-        "evidence_path": str(ev_path.relative_to(repo)),
+        "evidence_path": ev_path.relative_to(repo).as_posix(),
         "sha256": sha256_file(ev_path),
         "stdout_preview": scrub_secrets(out)[:400],
     }
@@ -142,7 +140,7 @@ def _capture_http(repo: Path, name: str, url: str, opts: Dict[str, Any]) -> Dict
         "status": "ok" if not err_msg else "error",
         "http_status": http_status,
         "duration_ms": ms,
-        "evidence_path": str(ev_path.relative_to(repo)),
+        "evidence_path": ev_path.relative_to(repo).as_posix(),
         "sha256": sha256_file(ev_path),
         "body_preview": scrub_secrets(resp_body)[:400],
     }
@@ -162,7 +160,7 @@ def _validate_evidence_file(repo: Path, ledger: Dict[str, Any], check_id: str, o
     if not evidence_path or Path(evidence_path).is_absolute():
         return None, "Refused: evidence_path must be a relative path inside `uat/`."
     uat_root = _uat_dir(repo).resolve()
-    ev_full = (repo / evidence_path).resolve()
+    ev_full = (repo / evidence_path.replace("\\", "/")).resolve()
     if not str(ev_full).startswith(str(uat_root) + os.sep):
         return None, f"Refused: evidence `{evidence_path}` escapes `uat/` boundary."
     if not ev_full.is_file() or ev_full.stat().st_size == 0:
@@ -183,7 +181,7 @@ def _record_check(repo: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
     if outcome not in ("PASS", "FAIL", "BLOCKED"):
         return {"status": "error", "error": "outcome must be PASS, FAIL, or BLOCKED"}
     check_id = str(opts.get("check_id", ""))
-    ev_path = str(opts.get("evidence_path", ""))
+    ev_path = str(opts.get("evidence_path", "")).replace("\\", "/")
     ev_hash, err = _validate_evidence_file(repo, ledger, check_id, outcome, ev_path)
     if err or not ev_hash:
         return {"status": "error", "error": err or "Invalid evidence."}
@@ -248,14 +246,34 @@ def _ledger_digest(ledger: Dict[str, Any]) -> str:
     return sha256_text(json.dumps(ledger, sort_keys=True))
 
 
-def receipt_matches_ledger(repo: Path, head: str, tested: str, digest: Optional[str]) -> bool:
+def latest_product_receipt(repo: Path, head: str, rows: Iterable[Any]) -> Optional[dict]:
+    """A failed recheck supersedes passes for this product, including records-only commits."""
     ledger = _load_ledger(repo)
-    if not ledger or not digest or digest != _ledger_digest(ledger):
-        return False
-    if not same_product_revision(repo, tested, head, ledger):
-        return False
+    if not ledger:
+        return None
+    seen = set()
+    for row in rows:
+        revision = row["head_sha"]
+        if revision in seen:
+            continue
+        seen.add(revision)
+        if not same_product_revision(repo, revision, head, ledger, failed=row["status"] != "pass"):
+            continue
+        if row["status"] != "pass":
+            return None
+        digest = json.loads(row["payload_json"]).get("ledger_digest")
+        if digest != _ledger_digest(ledger):
+            return None
+        return dict(row) if _passing_ledger(repo, head, ledger) else None
+    return None
+
+
+def _passing_ledger(repo: Path, head: str, ledger: dict) -> bool:
     checks = _latest_checks(ledger)
-    return bool(checks) and all(c["outcome"] == "PASS" for c in checks.values()) and not _invalid_checks(repo, ledger, head)
+    if not checks or any(c["outcome"] != "PASS" for c in checks.values()):
+        return False
+    invalid = _invalid_checks(repo, ledger, head)
+    return not invalid and _traceability(repo, "SPEC.md", ledger, invalid, head)["status"] != "fail"
 
 
 def _credit_passing_uat_reqs(
@@ -276,22 +294,16 @@ def verify_ears_traceability(repo: Path, spec_path: str = "SPEC.md") -> Dict[str
     return _traceability(repo, spec_path, ledger, _invalid_checks(repo, ledger, git_head_sha(repo)))
 
 
-def _traceability(repo: Path, spec_path: str, ledger: Dict[str, Any], invalid: Dict[str, str]) -> Dict[str, Any]:
-    spec_file = repo / spec_path
-    if not spec_file.is_file():
-        return {"status": "ok", "spec_found": False, "requirements": [], "uncovered": []}
-    reqs = sorted(set(REQ_ID_RE.findall(spec_file.read_text(encoding="utf-8", errors="ignore"))))
-    if not reqs:
-        return {"status": "ok", "spec_found": True, "requirements": [], "uncovered": []}
-
-    covered: Dict[str, List[str]] = {r: [] for r in reqs}
-    for fpath in iter_source_files(repo, (".py", ".js", ".ts", ".tsx", ".go", ".rs", ".sh")):
-        rel = str(fpath.relative_to(repo))
-        if rel == spec_path or "test" not in rel.lower():
-            continue
-        text = fpath.read_text(encoding="utf-8", errors="ignore")
-        for r in set(REQ_ID_RE.findall(text)).intersection(reqs):
-            covered[r].append(rel)
+def _traceability(
+    repo: Path, spec_path: str, ledger: dict, invalid: Dict[str, str], head: Optional[str] = None,
+) -> Dict[str, Any]:
+    try:
+        covered = requirement_coverage(repo, spec_path, head)
+    except (OSError, ValueError) as exc:
+        return {"status": "fail", "error": str(exc), "requirements": [], "uncovered": []}
+    if not covered:
+        return {"status": "ok", "spec_found": covered is not None, "requirements": [], "uncovered": []}
+    reqs = list(covered)
     _credit_passing_uat_reqs(ledger, invalid, reqs, covered)
     uncovered = [r for r in reqs if not covered[r]]
     return {"status": "fail" if uncovered else "pass", "spec_found": True, "requirements": reqs, "covered": covered, "uncovered": uncovered}
@@ -316,33 +328,65 @@ def _render_uat_markdown(ledger: Dict[str, Any], latest: Dict[str, Dict[str, Any
     return "\n".join(lines) + "\n"
 
 
-def _finalize_uat(repo: Path, data_dir: Optional[Path]) -> Dict[str, Any]:
-    ledger = _load_ledger(repo)
-    latest = _latest_checks(ledger)
-    if not latest:
-        return {"status": "fail", "error": "UAT ledger missing or has zero checks; Default-FAIL."}
+def _revisions(repo: Path, latest: dict, invalid: dict) -> dict:
+    heads = set()
+    for cid, check in latest.items():
+        if cid not in invalid and check["outcome"] == "PASS":
+            stamped = stamped_revision(repo / check["evidence_path"].replace("\\", "/"))
+            if stamped and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", stamped):
+                heads.add(stamped)
+    recorded = {c["head_sha"] for c in latest.values() if c.get("head_sha")}
+    return {"capture_heads": sorted(heads), "recorded_heads": sorted(recorded)}
 
-    failing = [f"{cid} ({c['outcome']})" for cid, c in latest.items() if c["outcome"] != "PASS"]
-    head = git_head_sha(repo)
-    invalid = _invalid_checks(repo, ledger, head)
-    ears = _traceability(repo, "SPEC.md", ledger, invalid)
-    status = "pass" if (not failing and not invalid and ears.get("status") != "fail") else "fail"
 
-    log_path = _uat_dir(repo) / "UAT-LOG.md"
+def _record_result(repo: Path, data_dir: Optional[Path], payload: dict) -> dict:
+    receipt = StateDB(data_dir).record_receipt(
+        repo, "uat", payload["status"], payload["summary"], payload, head_sha=payload["head_sha"],
+    )
+    return dict(payload, receipt_digest=receipt["digest"])
+
+
+def _rendered_checks(latest: dict, invalid: dict) -> dict:
     rendered = latest.copy()
     for cid, reason in invalid.items():
         rendered[cid] = dict(latest[cid], outcome="INVALID", summary=reason)
-    atomic_write_text(log_path, _render_uat_markdown(ledger, rendered, ears, status, head))
-    passed = len(latest) - len(failing) - len(invalid)
+    return rendered
+
+
+def _finalize_uat(repo: Path, data_dir: Optional[Path], *, write_log: bool = True) -> Dict[str, Any]:
+    ledger = _load_ledger(repo)
+    latest = _latest_checks(ledger)
+    head = git_head_sha(repo)
+    if not latest:
+        error = "UAT ledger missing or has zero checks; Default-FAIL."
+        return _record_result(repo, data_dir, {
+            "status": "fail", "head_sha": head, "summary": error, "error": error,
+            "log_written": False, "log_path": None,
+        })
+
+    failing = [f"{cid} ({c['outcome']})" for cid, c in latest.items() if c["outcome"] != "PASS"]
+    before = product_head(repo)
+    invalid = _invalid_checks(repo, ledger, head)
+    ears = _traceability(repo, "SPEC.md", ledger, invalid, head)
+    if before != head or product_head(repo) != head:
+        failing.append("Product changed or has uncommitted changes. Commit and recheck the candidate.")
+    status = "pass" if (not failing and not invalid and ears.get("status") != "fail") else "fail"
+
+    log_path = _uat_dir(repo) / "UAT-LOG.md"
+    if write_log:
+        rendered = _rendered_checks(latest, invalid)
+        atomic_write_text(log_path, _render_uat_markdown(ledger, rendered, ears, status, head))
+    passed = sum(c["outcome"] == "PASS" for c in latest.values()) - len(invalid)
     summary = f"UAT {status.upper()}: {passed}/{len(latest)} checks passed"
     payload = {
-        "status": status, "head_sha": head, "log_path": str(log_path.relative_to(repo)),
+        "status": status, "head_sha": head,
+        **_revisions(repo, latest, invalid),
+        "log_written": write_log, "log_path": str(log_path.relative_to(repo)) if write_log else None,
         "checks_total": len(latest), "checks_passed": passed,
         "failing": failing, "missing_evidence": list(invalid), "invalid_evidence": invalid,
         "ledger_digest": _ledger_digest(ledger), "ears": ears, "summary": summary,
     }
-    payload["receipt_digest"] = StateDB(data_dir).record_receipt(repo, "uat", status, summary, payload, head_sha=head)["digest"]
-    return payload
+    return _record_result(repo, data_dir, payload)
 
 
 def run_uat_tool(
@@ -361,6 +405,7 @@ def run_uat_tool(
         "record_fix": lambda: _record_fix(repo, str(kwargs.get("check_id", "")), str(kwargs.get("description", ""))),
         "verify_ears": lambda: verify_ears_traceability(repo, str(kwargs.get("spec_path", "SPEC.md"))),
         "finalize": lambda: _finalize_uat(repo, data_dir),
+        "revalidate": lambda: _finalize_uat(repo, data_dir, write_log=False),
         "status": lambda: (lambda lg: {"status": "ok", "initialized": bool(lg), "checks_recorded": len(lg.get("checks", [])), "fixes_recorded": len(lg.get("fixes", [])), "head_sha": git_head_sha(repo)})(_load_ledger(repo)),
     }
     fn = dispatch.get(act)

@@ -125,6 +125,8 @@ class TestInputContract(unittest.TestCase):
             ("uat", {"action": "init", "cwd": str(self.root), "headers": {"X-Test": False}}),
             ("uat", {"action": "capture_http", "headers": {"x": 1}, "url": "http://localhost"}),
             ("ship", {"action": "clean_room_smoke", "timeout": 0}), ("ship", {"action": "clean_room_smoke", "smoke_command": []}),
+            ("ship", {"action": "review_scope", "cwd": str(self.root), "export_source": True}),
+            ("ship", {"action": "preflight", "export_source": True}),
             ("market", {"data_dir": "other"}), ("doctor", {"cwd": 123}),
         ]
         requests = [{"method": "tools/call", "params": {"name": "anvil_" + cmd, "arguments": args}} for cmd, args in cases]

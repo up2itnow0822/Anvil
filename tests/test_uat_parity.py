@@ -97,6 +97,25 @@ class TestUatParity(unittest.TestCase):
         self.assertNotIn("error", frames[2], frames[2])
         return frames[2]["result"]["structuredContent"]
 
+    def test_revalidation_has_no_log_side_effects(self) -> None:
+        self._cli("init")
+        capture = self._cli("capture_cli", "--cmd-args", sys.executable, "-c", "print('ready')")
+        self._mcp("record_check", check_id="ready", evidence_path=capture["evidence_path"],
+                  req_ids=REQUIREMENTS, outcome="PASS")
+        for result in [self._cli("revalidate"), self._mcp("revalidate")]:
+            self.assertEqual(result["status"], "pass", result)
+            self.assertFalse(result["log_written"])
+            self.assertIsNone(result["log_path"])
+            self.assertEqual(result["ears"]["uncovered"], [])
+        log = self.repo / "uat/UAT-LOG.md"
+        self.assertFalse(log.exists())
+        self.assertTrue(self._cli("finalize")["log_written"])
+        original = log.read_bytes()
+        (self.repo / capture["evidence_path"]).unlink()
+        self.assertEqual(self._cli("revalidate", expected_exit=1)["status"], "fail")
+        self.assertEqual(self._mcp("revalidate")["missing_evidence"], ["ready"])
+        self.assertEqual(log.read_bytes(), original)
+
     def _json(self, path: str) -> dict[str, Any]:
         return json.loads((self.repo / path).read_text(encoding="utf-8"))
 

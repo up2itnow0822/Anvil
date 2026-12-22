@@ -10,6 +10,7 @@ The runtime owns argument mapping, protocol framing, hook translation and SQLite
 - Define public tool inputs in `tool_inputs.py`. Use the same schemas for MCP discovery, CLI options and validation in `dispatch_tool`. Keep JSON-RPC stdout free of diagnostics.
 - Preserve omitted values, explicit false and empty lists. Keep `data_dir` at the transport boundary. Pass child argument vectors through unchanged after the optional separator.
 - Reserve quality, security, UAT, shipping and marketing receipts for their engines. Manual receipts cover planning, research and custom stages.
+- Expose revalidation and review scope within the existing UAT and shipping tools. Keep source export opt-in across all transports.
 - Resolve repository and data paths through `common.py`. Use the repository root and revision together when reading receipts.
 - Use the installed runtime's host path to select default state for Antigravity, Claude and Cursor. Explicit data paths and host-provided environment variables take precedence across launchers.
 - Preserve each host's event-specific output shape. Only consume pending context on a delivery path.

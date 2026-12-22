@@ -1,6 +1,6 @@
 # Anvil
 
-**Full-lifecycle engineering plugin (`v1.1.0`) for Antigravity, Claude Code, Cursor, and Codex.**
+**Full-lifecycle engineering plugin (`v1.2.0`) for Antigravity, Claude Code, Cursor, and Codex.**
 
 Anvil unifies all 7 product engineering stages—**Research → Plan → Build → Review & UAT → Ship → Market → Maintain**—behind a zero-dependency Python 3.9+ stdlib MCP/CLI toolbelt, fast deterministic lifecycle hooks, and strict anti-bloat invariants.
 
@@ -151,7 +151,18 @@ The setter validates the edit plan before writing and rereads the files before r
 
 Commit the product changes before capturing passing CLI or HTTP evidence. Keep local state outside the project and ignore generated test output. If a check fails, record the fix, capture fresh evidence and repeat the affected checks. A recorded fix invalidates earlier passes across the ledger.
 
-Run `./bin/anvil uat finalize` before preflight. The receipt covers the ledger and the latest evidence hashes. Keep those files available on the machine that runs preflight. Older receipts without a ledger digest require fresh finalization. Committing only the ledger, log or verified captures can preserve UAT, while quality and security must run on the final commit. See the [v1.1 engineering review](docs/engineering-review-v1.1.md) for reproduced failures and remaining limits.
+Use `./bin/anvil uat finalize` to write the acceptance log and a local receipt. After committing release records or restoring a clean checkout, use `./bin/anvil uat revalidate` to check the saved evidence and issue a new receipt without touching the ledger or log. This checks the captured results without rerunning the original commands. Keep the original evidence bytes available, including line endings.
+
+On the candidate commit, run quality and security again, then run `./bin/anvil ship preflight`. The six gates check local evidence. Even a 6/6 pass reports `external_clearance: not_evaluated`. Follow your project's independent release requirements separately.
+
+### Prepare source for independent review
+
+```sh
+./bin/anvil ship review_scope
+./bin/anvil ship review_scope --export-source
+```
+
+The first command identifies the clean commit, tree and tracked file counts. The second writes a verified ZIP to Anvil's data directory outside the checkout. It includes **all committed files**, including any tracked transcripts. Inspect the contents before sharing. Neither command uploads data or issues a receipt. See the [review handoff](docs/release-evidence.md) for supported files, Git attributes and how to distinguish the tested revision from the release.
 
 ## Components
 

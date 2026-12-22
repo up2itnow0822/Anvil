@@ -1,4 +1,4 @@
-# Anvil v1.0 EARS Specification
+# Anvil EARS Specification
 
 - **REQ-001 (Plugin Bundle & Invariants):** When loaded by Antigravity or Claude Code, Anvil shall provide `.antigravity-plugin/plugin.json` (`agentPluginsSpec: false`), `rules/AGENTS.md` (`<=80` lines and `<=3,500` bytes), zero-`variables` `mcp_config.json` (3 eager, 5 lazy tools), 11 shared skills, 3 verified native subagents, and valid Claude/Cursor/Windows adapters.
 - **REQ-002 (NDJSON MCP & Unified SQLite State):** When invoked over stdio NDJSON or via `bin/anvil`, Anvil shall expose all 8 tools cleanly on both Python 3.14 and `/usr/bin/python3` 3.9.6 and share one consistent SQLite WAL + FTS5 database across MCP, hooks, and CLI.
@@ -7,3 +7,5 @@
 - **REQ-005 (Turnkey 1-Click Install, Upgrade & Doctor):** When `./scripts/install.sh --install --doctor` or `--upgrade --doctor` runs, Anvil shall install/upgrade atomically, run `anvil doctor`, preserve persistent data across upgrades, and cleanly uninstall.
 - **REQ-006 (Mechanically Enforced UAT & EARS Traceability):** When `anvil uat record_check` receives missing, external (`/etc/hosts`), or stale pre-fix evidence, Anvil shall refuse the check; `verify_ears` shall only credit `REQ-*` IDs backed by tests or latest-`PASS` UAT checks.
 - **REQ-007 (Full 7-Stage Product Delivery & Compounding):** When applied end-to-end across a real HTTP + CLI product, Anvil shall transition cleanly across Research, Plan, Build, Review/Security, Black-box UAT, Clean-Room Ship, Code-Truth Market Audit, and Stage 7 `docs/solutions/` FTS5 compounding.
+- **REQ-008 (Release source identity)** When given a clean committed tree, Anvil shall identify its full commit and tree IDs. On explicit export, verify every regular file against that tree or fail without returning a partial archive. Local gates and exports shall identify independent clearance as unevaluated.
+- **REQ-009 (Acceptance revalidation)** When revalidating a ledger, Anvil shall perform the same checks as finalization and issue the result without modifying the tracked log or ledger.
