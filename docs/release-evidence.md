@@ -27,6 +27,23 @@ Release checks read the committed specification and test references, even in a s
 
 Quality and security receipts must belong to the final commit. Review all six local preflight checks and any warnings. `external_clearance` stays `not_evaluated`, even if all six pass.
 
+## Test and describe the candidate
+
+```sh
+anvil ship review_scope
+anvil ship clean_room_smoke
+anvil ship changelog
+```
+
+1. Match both `head_sha` and `tree_sha` from smoke to the reviewed candidate. In Git, `source_scope` is `git_head` even when an edit is staged. Anvil reads committed blobs and their executable bits directly. Ignored files, local changes, Git history, installed dependencies and build products outside that tree do not travel with it. Symlinks, submodules, missing objects and ambiguous paths stop preparation. A source directory outside Git uses `directory` scope and cannot establish a release revision.
+2. The command runs in a temporary copy with a temporary home. Host tools on PATH remain available. The host still controls network and process isolation. Use trusted projects and commands. For a custom smoke check, put the entire command last, for example `anvil ship clean_room_smoke --smoke-cmd python3 -m tests.smoke`. Explicit commands control their own exit status. Without a command, Anvil tries its own installer only when the Anvil manifest and installer are both present. It then prefers Python discovery for `pyproject.toml`, `npm test` for `package.json`, and Python discovery for a remaining `tests` directory. Automatic Python runs fail if every test is skipped or discovery finds none. Prepare dependencies in your explicit command if the committed tree needs a build first.
+
+   The timeout applies to the command. Exit 124 retains the available output tails. On POSIX the runner terminates its own process group on timeout. Detached processes and children on Windows may outlive the command.
+3. Read `since_sha` and `head_sha` on the changelog. Anvil uses the nearest reachable tag when available or covers the initial history. To select a specific base, pass `--since` and a commit or tag. The range excludes that base and includes HEAD. A valid empty range contains zero entries. Use a complete clone. A shallow checkout or unresolved reference produces an error.
+4. Review the subjects for relevance before publishing. When a response contains `markdown_preview`, the full `markdown` lives in the local JSON at `_spilled_full_output`. Read the file on the host that ran Anvil. A later report has its own path.
+
+Neither a smoke run nor a changelog creates a release receipt. See [Git revision ranges](https://git-scm.com/docs/git-log), [Python test discovery](https://docs.python.org/3/library/unittest.html#test-discovery) and [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
 ## Provide an exact source copy
 
 Use the inventory first. It counts paths by lowercased suffix, showing at most 32 common suffixes and collecting the remainder, extensionless files and unusual suffixes in `other_entries`. Symlink and gitlink counts overlap those totals. Inventory identifies files to consider. It does not measure review coverage.

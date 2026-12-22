@@ -1,5 +1,12 @@
-# Workflow: Accurate analyzer results and context alerts
+# Workflow: Release checks and decision history
 **Status:** verifying
+
+## v1.4 verification
+- [x] Reproduce nine failures with installed 1.3.0. Record the original transcripts outside the product. Exercise a healthy handoff across CLI and MCP restarts.
+- [x] Obtain independent model critiques of release behavior and maintenance workflows. Confirm both against working Git projects and SQLite.
+- [x] Follow up on the independent review with real npm, all-skipped and mixed suites, POSIX workers, Unicode-heavy report previews and CLI options. Earlier integration checks identified a missing helper import during editing. The launcher and full quality check now pass.
+- [x] The installed candidate repeated all nine failing cases successfully. Both real host installs, five package checksums, two sets of 14 analyzer checks and the isolated 1.3.0 upgrade passed. A second model reran 31 focused tests per interpreter and the timed worker control on the frozen implementation.
+- [ ] Resolve review findings, run both Python suites and compare the merged tree with the reviewed tree before upgrading the primary host.
 
 ## v1.3 verification
 - [x] Reproduce the missing diagnostics and hook failures using installed Anvil 1.2.0.
@@ -7,7 +14,7 @@
 - [x] Reproduce stale declarations and missing checks in composite solutions. The compiler's dry run now flags a necessary rebuild. The ordinary project build confirmed the type error. The 14 real-tool tests passed on TypeScript 5.9, 6.0 and 7.1.
 - [x] Verify Git baseline reads on macOS. The separate-name test passed on Linux along with the other 13 quality tests.
 - [x] Repeat independent engineering review. The reviewer confirmed that stale declarations now fail the receipt, a fresh build passes and the check preserves outputs.
-- [ ] Check both Python versions, packages, real hosts, independent review and merge checks. Verify the primary upgrade.
+- [x] Both runtime suites completed. The real host and packaged checks passed. [PR #9](https://github.com/up2itnow0822/Anvil/pull/9) and the main workflow passed. The upgraded installation repeated all 14 analyzer checks on both runtimes and preserved existing records.
 
 ## Reproducible release evidence
 

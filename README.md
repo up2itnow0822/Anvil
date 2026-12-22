@@ -1,6 +1,6 @@
 # Anvil
 
-**Full-lifecycle engineering plugin (`v1.3.0`) for Antigravity, Claude Code, Cursor, and Codex.**
+**Full-lifecycle engineering plugin (`v1.4.0`) for Antigravity, Claude Code, Cursor, and Codex.**
 
 Anvil unifies all 7 product engineering stages—**Research → Plan → Build → Review & UAT → Ship → Market → Maintain**—behind a zero-dependency Python 3.9+ stdlib MCP/CLI toolbelt, fast deterministic lifecycle hooks, and strict anti-bloat invariants.
 
@@ -100,6 +100,26 @@ Pass list items as separate arguments and JSON objects as a single quoted argume
 ```
 
 Captures default to 30 seconds for commands and 15 seconds for HTTP. Clean-room smoke tests default to 45 seconds. Keep secrets out of command arguments and stored evidence. Manual receipts are for stages such as `plan` and `research`. The `quality`, `security`, `uat`, `ship` and `market` engines issue their own receipts.
+
+### Verify documented options
+
+The market audit checks standalone long options in Markdown against literal option names across project source. It excludes tests, UAT records and documentation directories. A reference in source cannot establish which subcommand accepts it. Framework-generated help may need a manual check. Confirm dynamic options with the installed CLI and keep concrete examples in the option descriptions.
+
+### Check what will ship
+
+Run `./bin/anvil ship clean_room_smoke` to test committed Git files in a temporary directory. Commit your changes first. Compare the reported commit and tree with `./bin/anvil ship review_scope`. For release notes, run `./bin/anvil ship changelog` in a checkout with full history. The [release guide](docs/release-evidence.md) explains command selection, limitations and how to open a large report.
+
+### Save a decision and find it again
+
+```sh
+./bin/anvil state solution_add --title "Timeout policy" --body "Set the shared timeout in Cargo.toml."
+./bin/anvil state solution_search --query "Cargo.toml"
+./bin/anvil state feedback_list --limit 10
+```
+
+Saving another decision with the same title creates a separate file. Existing notes stay in place. Search uses the first eight terms as alternatives and respects the index's word boundaries. Solutions are searchable across projects using the same data directory. Feedback and handoffs belong to the current repository.
+
+For the next feedback page, pass the returned `next_before_id` to `--before-id` and repeat until the value is null. A large result includes `_spilled_full_output`, the path to its complete local JSON. Use the cursor from the response you read. The preview's cursor follows its last visible item.
 
 Handoff loads consume the latest pending handoff by default. Use the following command to leave it pending.
 

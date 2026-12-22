@@ -14,9 +14,9 @@ Use this skill to move a UAT-verified build cleanly to a 1-click installable, ea
    - Call `anvil_ship(action="version_sync")` for a read-only check. Supply `version` explicitly to update the supported static declarations. Use strict SemVer. Python package metadata also requires a PEP 440-compatible value such as `1.2.3-rc.1`.
    - Supported files include the root `plugin.json` and the plugin manifests in `.antigravity-plugin`, `.claude-plugin`, `.cursor-plugin`, and `.codex-plugin`. The tool also checks `package.json`, the local entry in `.claude-plugin/marketplace.json`, `VERSION` in `server/__init__.py`, and the static declaration in `pyproject.toml` under `[project]` or a standalone `[tool.poetry]`.
    - The setter validates before writing and verifies the result from disk. It attempts to restore completed writes after a write or verification failure. Inspect the Git diff after an interruption or a reported restoration failure. Build, tag, and publish in separate steps.
-   - Call `anvil_ship(action="changelog")` to generate Keep-a-Changelog entries from commits since the last tag, and update `CHANGELOG.md`.
+   - Call `anvil_ship(action="changelog")` on full Git history. Confirm `since_sha` and `head_sha`. When `markdown_truncated` is true, read `markdown` from the local `_spilled_full_output` file. Edit the draft for users before updating `CHANGELOG.md`.
 2. **Prove Clean-Room 1-Click Install & Run:**
-   - Call `anvil_ship(action="clean_room_smoke")` (optionally with explicit `smoke_command`) to copy the product into an isolated ephemeral directory + clean `HOME`, run the 1-click install + doctor/smoke check, and confirm exit `0` with zero reliance on local developer state.
+   - Commit the candidate. Call `anvil_ship(action="clean_room_smoke")` with an optional `smoke_command`. Require `pass` and `source_scope="git_head"`. Match both Git IDs to `review_scope`. The temporary home and committed files exclude edits and ignored build outputs. The command can still access tools on PATH. Directory-only checks cannot prove release identity.
 3. **Verify Rollback & Upgrade Path:**
    - Confirm upgrades preserve user data/settings, support non-destructive rollback or previous-version reinstall, and do not break existing schemas or CLI flags without a migration path.
 4. **Run Ship Preflight Gate:**

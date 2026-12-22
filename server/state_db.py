@@ -17,6 +17,8 @@ from .common import (
     scrub_secrets,
     sha256_text,
 )
+from .solution_notes import literal_fts_query, solution_markdown
+from .tool_inputs import SQLITE_MAX_INT
 
 SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
@@ -94,6 +96,7 @@ CREATE TABLE IF NOT EXISTS feedback_queue (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_repo
     ON feedback_queue (repo_root, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_feedback_page ON feedback_queue (repo_root, status, id);
 """
 
 
@@ -258,41 +261,26 @@ class StateDB:
         clean_body = scrub_secrets(body)
         tag_str = ", ".join(t.strip().lower() for t in tags if t.strip())
         rel_path = ""
-        if write_markdown:
-            slug = "".join(ch if ch.isalnum() else "-" for ch in title.lower()).strip("-")[:48] or "solution"
-            date_str = time.strftime("%Y-%m-%d")
-            sol_dir = repo_root / "docs" / "solutions"
-            sol_dir.mkdir(parents=True, exist_ok=True)
-            md_path = sol_dir / f"{date_str}-{slug}.md"
-            safe_title = title.replace('"', "")
-            frontmatter = (
-                "---\n"
-                f'title: "{safe_title}"\n'
-                f"date: {date_str}\n"
-                f"tags: [{tag_str}]\n"
-                "---\n\n"
-                f"# {title}\n\n{clean_body}\n"
-            )
-            md_path.write_text(frontmatter, encoding="utf-8")
-            rel_path = str(md_path.relative_to(repo_root))
-        now = time.time()
-        with self._connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO solutions (repo_root, title, tags, body, file_path, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (str(repo_root), title, tag_str, clean_body, rel_path, now),
-            )
-            sol_id = cur.lastrowid
+        # Keep file rollback active until SQLite confirms the commit.
+        with contextlib.ExitStack() as files:
+            with self._connect() as conn:
+                if write_markdown:
+                    conn.execute("BEGIN IMMEDIATE")
+                    rel_path = files.enter_context(solution_markdown(conn, repo_root, title, tag_str, clean_body))
+                cur = conn.execute(
+                    """
+                    INSERT INTO solutions (repo_root, title, tags, body, file_path, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (str(repo_root), title, tag_str, clean_body, rel_path, time.time()),
+                )
+                sol_id = cur.lastrowid
         return {"id": sol_id, "title": title, "tags": tag_str, "file_path": rel_path}
 
     def search_solutions(self, query: str, limit: int = 8) -> List[Dict[str, Any]]:
-        tokens = ["".join(ch for ch in tok if ch.isalnum() or ch in ("_", "-")) for tok in query.split()]
-        tokens = [t for t in tokens if t]
-        if not tokens:
+        fts_query = literal_fts_query(query)
+        if not fts_query:
             return []
-        fts_query = " OR ".join(f'"{t}"' for t in tokens[:8])
         with self._connect() as conn:
             rows = conn.execute(
                 """
@@ -328,18 +316,36 @@ class StateDB:
             item_id = cur.lastrowid
         return {"id": item_id, "source_stage": source_stage, "severity": severity, "title": title, "status": "open"}
 
-    def list_feedback(self, repo_root: Path, status: str = "open") -> List[Dict[str, Any]]:
+    def list_feedback(self, repo_root: Path, status: str = "open", limit: int = 25,
+                      before_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        query = """SELECT id, source_stage, severity, title, evidence, status, created_at
+                   FROM feedback_queue WHERE repo_root = ? AND status = ?"""
+        params: List[Any] = [str(repo_root), status]
+        if before_id is not None:
+            query += " AND id < ?"
+            params.append(before_id)
+        query += " ORDER BY id DESC LIMIT ?"
         with self._connect() as conn:
+            return [dict(row) for row in conn.execute(query, [*params, limit])]
+
+    def feedback_page(self, repo_root: Path, status: str = "open", limit: int = 25,
+                      before_id: Optional[int] = None) -> Dict[str, Any]:
+        rows = self.list_feedback(repo_root, status, min(limit + 1, SQLITE_MAX_INT), before_id)
+        items = rows[:limit]
+        return {"items": items, "next_before_id": items[-1]["id"] if len(rows) > limit else None}
+
+    def open_feedback_summary(self, repo_root: Path) -> Dict[str, Any]:
+        with self._connect() as conn:
+            conn.execute("BEGIN")
+            total = conn.execute(
+                "SELECT count(*) FROM feedback_queue WHERE repo_root = ? AND status = 'open'", (str(repo_root),)
+            ).fetchone()[0]
             rows = conn.execute(
-                """
-                SELECT id, source_stage, severity, title, evidence, status, created_at
-                FROM feedback_queue
-                WHERE repo_root = ? AND status = ?
-                ORDER BY created_at DESC LIMIT 25
-                """,
-                (str(repo_root), status),
+                """SELECT id, source_stage, severity, title, evidence, status, created_at
+                   FROM feedback_queue WHERE repo_root = ? AND status = 'open' ORDER BY id DESC LIMIT 5""",
+                (str(repo_root),),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return {"open_feedback_count": total, "open_feedback": [dict(row) for row in rows]}
 
 
 def _ceremony_spec(track: str) -> tuple[str, List[str], List[str]]:
@@ -405,14 +411,12 @@ def run_state_tool(
 
     def _status() -> Dict[str, Any]:
         receipts = db.latest_receipts(repo)
-        feedback = db.list_feedback(repo, "open")
         return {
             "status": "ok",
             "repo_root": str(repo),
             "head_sha": receipts["head_sha"],
             "receipts": receipts["receipts"],
-            "open_feedback_count": len(feedback),
-            "open_feedback": feedback[:5],
+            **db.open_feedback_summary(repo),
             "pending_handoff": bool(db.pop_handoff(repo, consume=False)),
             "db_path": str(db.db_path),
         }
@@ -426,7 +430,7 @@ def run_state_tool(
         "solution_add": lambda: db.add_solution(repo, str(kwargs.get("title", "Untitled Solution")), [str(t) for t in (kwargs.get("tags") or [])], str(kwargs.get("body", "")), bool(kwargs.get("write_markdown", True))),
         "solution_search": lambda: {"query": str(kwargs.get("query", "")), "matches": db.search_solutions(str(kwargs.get("query", "")), int(kwargs.get("limit", 8)))},
         "feedback_add": lambda: db.enqueue_feedback(repo, str(kwargs.get("source_stage", "maintain")), str(kwargs.get("severity", "medium")), str(kwargs.get("title", "")), str(kwargs.get("evidence", ""))),
-        "feedback_list": lambda: {"items": db.list_feedback(repo, str(kwargs.get("status", "open")))},
+        "feedback_list": lambda: db.feedback_page(repo, str(kwargs.get("status", "open")), kwargs.get("limit", 25), kwargs.get("before_id")),
     }
     fn = dispatch.get(act)
     return fn() if fn else {"status": "error", "error": f"Unknown state action: {action}"}

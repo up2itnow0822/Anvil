@@ -15,6 +15,7 @@
 9. **Release versions:** Use the same static version checks for shipping and distribution. A setter must verify the files on disk before reporting success. Packaging must reject missing or inconsistent Anvil declarations before touching the output directory.
 10. **Distribution diagnostics:** Each of the five extracted archives must pass its own doctor checks. Keep full installer checks strict, explain intentional omissions and fail on missing required components.
 11. **Release evidence:** Keep the six local gates separate from independent release clearance. A source inventory, a verified archive or an engineering critique cannot grant clearance. Use a different model to critique each improvement and verify the result with real workflows before merging.
+12. **Candidate identity and history:** Smoke tests on Git use the committed tree. Release notes identify their range. Local previews must retain access to the complete result. Never overwrite a saved decision when a title is reused.
 
 ## Layout
 - `.antigravity-plugin/`, `.claude-plugin/`, `.cursor-plugin/` — platform manifests

@@ -15,6 +15,9 @@ The runtime owns argument mapping, protocol framing, hook translation and SQLite
 - Use the installed runtime's host path to select default state for Antigravity, Claude and Cursor. Explicit data paths and host-provided environment variables take precedence across launchers.
 - Preserve each host's event-specific output shape. Only consume pending context on a delivery path.
 - Context alerts use measured input and cache counts from the final 64 KiB of the transcript. A lower bound can trigger an alert. Only a complete reading can lower the alert level or rearm it. Keep the follow-up invocation path free of transcript and database work.
+- Give each over-budget response a private, unique file. Keep release-note previews distinct from complete Markdown. Cursor positions follow the last item actually shown.
+- Keep solution searches across the selected data directory. Use `solution_notes.py` to reserve a new path for each save and preserve word boundaries in quoted searches. Roll back the new file if storing its row fails.
+- Count the entire open feedback queue by repository. Show up to five entries in status and page lists by descending ID with an exclusive `before_id`. Preserve the status filter on subsequent requests.
 
 ## Work Guidance
 Exercise state transitions across real process boundaries with isolated data directories.

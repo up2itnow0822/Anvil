@@ -1,15 +1,20 @@
 """Release engineering engine: preflight, semver sync, changelog, clean-room smoke, rollback check."""
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import signal
+import subprocess
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..common import IGNORE_DIRS, git_branch, git_head_sha, resolve_repo_root, run_proc
+from ..common import IGNORE_DIRS, _load_json_safe, git_branch, git_head_sha, resolve_repo_root, run_proc, timeout_result
 from ..state_db import StateDB
+from .changelog import build_changelog as _build_changelog
+from .committed_source import committed_head, has_git_source, materialize_tree, tree_entries, tree_identity
 from .review_scope import review_scope
 from .uat_ledger import latest_product_receipt
 from .version_sync import sync_versions as _sync_versions
@@ -25,58 +30,109 @@ def _version_check(result: dict) -> Dict[str, Any]:
     return {"name": "semver_sync", "pass": result["in_sync"], "detail": detail}
 
 
-def _classify_commit_line(line: str) -> str:
-    low = line.lower()
-    if any(k in low for k in ("fix", "bug", "patch", "security")):
-        return "Fixed"
-    if any(k in low for k in ("feat", "add", "new", "init")):
-        return "Added"
-    return "Changed"
+_UNITTEST_SMOKE = """\
+import sys
+import unittest
 
+class SmokeResult(unittest.TextTestResult):
+    exercised = False
 
-def _build_changelog(repo: Path, since_ref: Optional[str] = None) -> Dict[str, Any]:
-    ref = since_ref
-    if not ref:
-        code, tag_out, _ = run_proc(["git", "describe", "--tags", "--abbrev=0"], cwd=repo, timeout=5)
-        ref = tag_out.strip() if code == 0 and tag_out.strip() else None
-    cmd = ["git", "log", "--pretty=format:%h %s", "-n", "40"] + ([f"{ref}..HEAD"] if ref else [])
-    code, out, _ = run_proc(cmd, cwd=repo, timeout=8)
-    lines = [ln.strip() for ln in out.splitlines() if ln.strip()] if code == 0 else []
-    buckets: Dict[str, List[str]] = {"Added": [], "Fixed": [], "Changed": []}
-    for ln in lines:
-        buckets[_classify_commit_line(ln)].append(f"- {ln}")
-    md_parts = [f"## Unreleased ({time.strftime('%Y-%m-%d')})"]
-    for heading, items in buckets.items():
-        if items:
-            md_parts.extend([f"\n### {heading}"] + items)
-    return {"status": "ok", "since": ref or "initial", "commit_count": len(lines), "markdown": "\n".join(md_parts)}
+    def addSuccess(self, test):
+        self.exercised = True
+        super().addSuccess(test)
+
+    def addSubTest(self, test, subtest, err):
+        if err is None:
+            self.exercised = True
+        super().addSubTest(test, subtest, err)
+
+class SmokeRunner(unittest.TextTestRunner):
+    resultclass = SmokeResult
+
+result = unittest.main(module=None, argv=["unittest", "discover", "-s", "tests"],
+                       testRunner=SmokeRunner, exit=False).result
+if not result.wasSuccessful():
+    sys.exit(1)
+if not (result.exercised or result.expectedFailures):
+    sys.exit("Automatic unittest smoke exercised zero non-skipped tests. Add a test that runs or pass smoke_command explicitly.")
+"""
 
 
 def _default_smoke_cmd(dest: Path) -> Optional[List[str]]:
-    if (dest / "scripts" / "install.sh").is_file():
+    installer = dest / "scripts" / "install.sh"
+    manifest = dest / ".antigravity-plugin" / "plugin.json"
+    if installer.is_file() and _load_json_safe(manifest).get("name") == "anvil":
         return ["/bin/sh", "scripts/install.sh", "--install", "--doctor", "--target", "antigravity"]
-    if (dest / "pyproject.toml").is_file() or (dest / "tests").is_dir():
-        return ["python3", "-m", "unittest", "discover", "-s", "tests"]
-    if (dest / "package.json").is_file():
+    python_project = (dest / "pyproject.toml").is_file()
+    if not python_project and (dest / "package.json").is_file():
         return ["npm", "test"]
+    if python_project or (dest / "tests").is_dir():
+        return ["python3", "-c", _UNITTEST_SMOKE]
     return None
 
 
 def _clean_room_smoke(repo: Path, smoke_command: Optional[List[str]] = None, timeout: int = 45) -> Dict[str, Any]:
-    staging = Path(tempfile.mkdtemp(prefix="anvil-cleanroom-"))
+    scope: Dict[str, Any] = {}
     try:
-        dest, iso_home = staging / "app", staging / "home"
-        iso_home.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(repo, dest, ignore=shutil.ignore_patterns(*IGNORE_DIRS, ".git", "uat"), symlinks=False)
-        cmd = smoke_command or _default_smoke_cmd(dest)
-        if not cmd:
-            return {"status": "fail", "error": "No default smoke command detected; pass smoke_command explicitly."}
-        clean_env = {"HOME": str(iso_home), "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "TERM": "dumb", "ANVIL_DATA_DIR": str(staging / "data")}
-        t0 = time.monotonic()
-        code, out, err = run_proc(cmd, cwd=dest, timeout=timeout, env=clean_env)
-        return {"status": "pass" if code == 0 else "fail", "command": cmd, "exit_code": code, "duration_ms": int((time.monotonic() - t0) * 1000), "stdout_tail": out[-1200:], "stderr_tail": err[-800:]}
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        with tempfile.TemporaryDirectory(prefix="anvil-cleanroom-") as temp:
+            staging = Path(temp)
+            dest = staging / "app"
+            if has_git_source(repo):
+                scope.update(source_scope="git_head", summary="Uses committed Git HEAD only. Worktree edits are excluded.")
+                head = committed_head(repo)
+                scope["head_sha"] = head
+                tree, algorithm = tree_identity(repo, head)
+                scope.update(tree_sha=tree, object_format=algorithm)
+                materialize_tree(repo, dest, tree_entries(repo, tree), algorithm)
+            else:
+                scope.update(source_scope="directory", summary="Uses a disposable copy of the supplied directory.")
+                shutil.copytree(repo, dest, ignore=shutil.ignore_patterns(*IGNORE_DIRS, "uat"))
+            return {**scope, **_run_smoke(dest, smoke_command, timeout)}
+    except subprocess.CalledProcessError:
+        error = "Git could not prepare committed HEAD. Make an initial commit if needed and check local Git objects."
+    except subprocess.TimeoutExpired:
+        error = "Git timed out preparing the committed tree. Check the local repository before retrying."
+    except UnicodeError:
+        error = "Clean-room smoke requires UTF-8 Git paths and text command output."
+    except (OSError, ValueError) as exc:
+        error = str(exc)
+    return {**scope, "status": "error", "error": error}
+
+
+def _smoke_process(cmd: List[str], dest: Path, env: Dict[str, str], timeout: int) -> tuple[int, str, str]:
+    if os.name != "posix":
+        return run_proc(cmd, cwd=dest, env=env, timeout=timeout, stdin_text="")
+    try:
+        with subprocess.Popen(cmd, cwd=dest, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            try:
+                out, err = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                # Stop the isolated runner's workers before its temporary files disappear.
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                return timeout_result(exc, timeout)
+            return process.returncode, out, err
+    except OSError as exc:
+        return 127, "", str(exc)
+
+
+def _run_smoke(dest: Path, smoke_command: Optional[List[str]], timeout: int) -> Dict[str, Any]:
+    cmd = smoke_command or _default_smoke_cmd(dest)
+    if not cmd:
+        return {"status": "fail", "error": "No default smoke command detected. Pass smoke_command explicitly."}
+    iso_home = dest.parent / "home"
+    iso_home.mkdir()
+    clean_env = {
+        "HOME": str(iso_home), "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "TERM": "dumb", "ANVIL_DATA_DIR": str(dest.parent / "data"),
+    }
+    t0 = time.monotonic()
+    code, out, err = _smoke_process(cmd, dest, clean_env, timeout)
+    return {
+        "status": "pass" if code == 0 else "fail", "command": cmd, "exit_code": code,
+        "duration_ms": int((time.monotonic() - t0) * 1000), "stdout_tail": out[-1200:], "stderr_tail": err[-800:],
+    }
 
 
 def _latest_valid_uat_receipt(repo: Path, db: StateDB, head: str) -> Optional[Dict[str, Any]]:

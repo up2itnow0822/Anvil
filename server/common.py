@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import locale
 import math
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -161,6 +161,20 @@ def git_dirty_files(repo_root: Path) -> List[str]:
     return files
 
 
+def _timeout_text(part: Any) -> str:
+    # TimeoutExpired can expose raw bytes even when text mode was requested.
+    if isinstance(part, bytes):
+        text = part.decode(locale.getpreferredencoding(False), errors="replace")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+    return part or ""
+
+
+def timeout_result(exc: subprocess.TimeoutExpired, timeout: float) -> Tuple[int, str, str]:
+    err = _timeout_text(exc.stderr)
+    separator = "\n" if err and not err.endswith("\n") else ""
+    return 124, _timeout_text(exc.stdout), f"{err}{separator}Timed out after {timeout}s"
+
+
 def run_proc(
     cmd: Sequence[str],
     cwd: Optional[Path] = None,
@@ -181,9 +195,7 @@ def run_proc(
         )
         return proc.returncode, proc.stdout or "", proc.stderr or ""
     except subprocess.TimeoutExpired as exc:
-        out = exc.stdout if isinstance(exc.stdout, str) else ""
-        err = exc.stderr if isinstance(exc.stderr, str) else ""
-        return 124, out, f"{err}\nTimed out after {timeout}s".strip()
+        return timeout_result(exc, timeout)
     except OSError as exc:
         return 127, "", str(exc)
 
@@ -329,6 +341,37 @@ def find_cli(name: str, repo_root: Optional[Path] = None) -> Optional[str]:
     return shutil.which(name)
 
 
+def _feedback_preview(payload: dict, path: str, max_chars: int) -> dict:
+    """Keep the cursor contiguous with what a remote caller can actually see."""
+    rows = payload["items"]
+    shown: List[dict] = []
+    page = {"items": shown, "next_before_id": payload["next_before_id"],
+            "_spilled_full_output": path, "items_truncated": len(rows)}
+    for row in rows:
+        shown.append(row)
+        page["next_before_id"] = row["id"]
+        if len(json.dumps(page, indent=2, default=str)) > max_chars:
+            shown.pop()
+            break
+    if not shown and rows:
+        shown.append({"id": rows[0]["id"], "truncated": True})
+    page["items_truncated"] = len(rows) - len(shown)
+    page["next_before_id"] = shown[-1]["id"] if page["items_truncated"] else payload["next_before_id"]
+    return page
+
+
+def _result_summary(payload: dict, path: str) -> dict:
+    result = {"status": payload.get("status", "ok"),
+              "summary": "Output exceeded the response budget. Read the complete local JSON.",
+              "_spilled_full_output": path}
+    for key in ("counts", "head_sha", "tree_sha", "open_feedback_count", "pending_handoff"):
+        if key in payload:
+            result[key] = payload[key]
+    if "open_feedback" in payload:
+        result["open_feedback"] = [{"id": row["id"], "truncated": True} for row in payload["open_feedback"]]
+    return result
+
+
 def cap_payload(
     payload: Dict[str, Any],
     data_dir: Optional[Path] = None,
@@ -342,10 +385,31 @@ def cap_payload(
 
     spill_dir = (data_dir or resolve_data_dir()) / "spills"
     spill_dir.mkdir(parents=True, exist_ok=True)
-    ts = int(time.time() * 1000)
-    spill_path = spill_dir / f"{label}-{ts}.json"
-    spill_path.write_text(serialized, encoding="utf-8")
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=spill_dir, prefix=f"{label}-", suffix=".json", delete=False,
+    ) as stream:
+        stream.write(serialized)
+        spill_path = stream.name
 
+    if "next_before_id" in payload and "items" in payload:
+        return _feedback_preview(payload, spill_path, max_chars)
+
+    if "markdown" in payload and "commit_count" in payload:
+        return _changelog_preview(payload, spill_path, max_chars)
+    return _compact_result(payload, spill_path, max_chars)
+
+
+def _changelog_preview(payload: dict, spill_path: str, max_chars: int) -> dict:
+    preview = {key: payload[key] for key in ("status", "commit_count", "since_sha", "head_sha") if key in payload}
+    preview.update(markdown_preview=payload["markdown"][:1000], markdown_truncated=True,
+                   _spilled_full_output=spill_path)
+    # JSON can encode a single character as two escaped UTF-16 code units.
+    while preview["markdown_preview"] and len(json.dumps(preview, indent=2)) > max_chars:
+        preview["markdown_preview"] = preview["markdown_preview"][:len(preview["markdown_preview"]) // 2]
+    return preview
+
+
+def _compact_result(payload: dict, spill_path: str, max_chars: int) -> dict:
     compact: Dict[str, Any] = {}
     for key, val in payload.items():
         if isinstance(val, list) and len(val) > 12:
@@ -355,14 +419,9 @@ def cap_payload(
             compact[key] = val[:1100] + "... [truncated]"
         else:
             compact[key] = val
-    compact["_spilled_full_output"] = str(spill_path)
-    if len(json.dumps(compact, default=str)) > max_chars:
-        compact = {
-            "status": payload.get("status", "ok"),
-            "summary": payload.get("summary", "Output exceeded token budget; see spilled JSON."),
-            "counts": payload.get("counts", {}),
-            "_spilled_full_output": str(spill_path),
-        }
+    compact["_spilled_full_output"] = spill_path
+    if len(json.dumps(compact, indent=2, default=str)) > max_chars:
+        return _result_summary(payload, spill_path)
     return compact
 
 

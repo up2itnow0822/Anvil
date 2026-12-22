@@ -1,45 +1,35 @@
 """Describe a committed source tree and optionally verify a private, history-free ZIP."""
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import subprocess
 import tempfile
-import unicodedata
 import zipfile
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from ..common import resolve_data_dir, sha256_file
-
-Entries = Dict[str, Tuple[str, str]]
-GIT = ["git", "--no-replace-objects"]
-
-
-def _git(repo: Path, *args: str) -> bytes:
-    return subprocess.run(
-        [*GIT, *args], cwd=repo, capture_output=True, timeout=30, check=True,
-    ).stdout
+from .committed_source import (
+    DIRECTORY_MODE,
+    GIT,
+    Entries,
+    blob_hasher,
+    check_regular_tree,
+    committed_head,
+    git_environment,
+    read_git,
+    tree_entries,
+    tree_identity,
+)
 
 
 def _clean_head(repo: Path) -> str:
-    head = _git(repo, "rev-parse", "--verify", "HEAD^{commit}").strip().decode("ascii")
-    if _git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none"):
+    head = committed_head(repo)
+    if read_git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none"):
         raise ValueError("Review scope requires a clean Git working tree. Commit the candidate first.")
     return head
-
-
-def _entries(repo: Path, tree: str) -> Entries:
-    raw = _git(repo, "ls-tree", "-rz", "--full-tree", tree)
-    entries = {}
-    for record in raw.split(b"\0"):
-        if record:
-            header, name = record.split(b"\t", 1)
-            mode, _, oid = header.decode("ascii").split()
-            entries[name.decode("utf-8")] = mode, oid
-    return entries
 
 
 def _inventory(entries: Entries) -> Dict[str, Any]:
@@ -60,9 +50,7 @@ def _inventory(entries: Entries) -> Dict[str, Any]:
 
 
 def _blob_id(source: zipfile.ZipFile, item: zipfile.ZipInfo, algorithm: str) -> str:
-    # Match Git's object framing, including in SHA-1 repositories. The ZIP itself uses SHA-256.
-    digest = hashlib.new(algorithm, usedforsecurity=False)
-    digest.update(f"blob {item.file_size}\0".encode("ascii"))
+    digest = blob_hasher(item.file_size, algorithm)
     with source.open(item) as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
@@ -86,29 +74,8 @@ def _verify(path: Path, entries: Entries, head: str, algorithm: str) -> None:
             raise ValueError("Archive omits committed files. Check export-ignore attributes.")
 
 
-def _check_names(entries: Entries) -> None:
-    seen = {}
-    for name in entries:
-        if "\\" in name:
-            raise ValueError("Cannot export ambiguous paths containing backslashes.")
-        path = PurePosixPath(name)
-        for component in (path, *path.parents):
-            key = unicodedata.normalize("NFC", str(component)).casefold()
-            identity = (component, component == path)
-            if seen.setdefault(key, identity) != identity:
-                raise ValueError("Cannot export ambiguous file or directory names after case and Unicode folding.")
-
-
-def _check_exportable(entries: Entries) -> None:
-    if any(mode not in ("100644", "100755") for mode, _ in entries.values()):
-        raise ValueError("Source export requires regular files. Review symlinks and gitlinks separately.")
-    if not entries:
-        raise ValueError("Cannot export an empty source tree.")
-    _check_names(entries)
-
-
 def _export(repo: Path, data: Path, entries: Entries, head: str, algorithm: str) -> Dict[str, Any]:
-    _check_exportable(entries)
+    check_regular_tree(entries, "Source export")
     directory = (data / "reviews").resolve()
     if directory == repo or repo in directory.parents:
         raise ValueError("Select a data directory outside the repository for source export.")
@@ -118,7 +85,7 @@ def _export(repo: Path, data: Path, entries: Entries, head: str, algorithm: str)
     try:
         with os.fdopen(fd, "wb") as out:
             subprocess.run([*GIT, "-c", "core.autocrlf=false", "archive", "--format=zip", head], cwd=repo, stdout=out,
-                           stderr=subprocess.PIPE, check=True, timeout=120)
+                           stderr=subprocess.PIPE, check=True, timeout=120, env=git_environment())
         _verify(path, entries, head, algorithm)
         result = {"path": str(path), "sha256": sha256_file(path), "bytes": path.stat().st_size}
         if _clean_head(repo) != head:
@@ -132,11 +99,8 @@ def _export(repo: Path, data: Path, entries: Entries, head: str, algorithm: str)
 def review_scope(repo: Path, data_dir: Optional[Path], export_source: bool) -> Dict[str, Any]:
     try:
         head = _clean_head(repo)
-        tree = _git(repo, "rev-parse", "--verify", head + "^{tree}").strip().decode("ascii")
-        if len(head) not in (40, 64) or len(tree) != len(head):
-            raise ValueError("Expected SHA-1 or SHA-256 Git objects.")
-        algorithm = "sha1" if len(head) == 40 else "sha256"
-        entries = _entries(repo, tree)
+        tree, algorithm = tree_identity(repo, head)
+        entries = {name: entry for name, entry in tree_entries(repo, tree).items() if entry[0] != DIRECTORY_MODE}
         result = {
             "status": "ok", "head_sha": head, "tree_sha": tree, "object_format": algorithm,
             "external_clearance": "not_evaluated", **_inventory(entries),
