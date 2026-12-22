@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..common import (
     atomic_write_text,
@@ -26,23 +26,28 @@ AI_SLOP_PHRASES = (
     "in today's fast-paced world",
 )
 
-FLAG_REF_RE = re.compile(r"`(--[a-z][a-z0-9-]+)`")
+LONG_OPTION = r"--[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*"
+FLAG_REF_RE = re.compile(rf"`({LONG_OPTION})`")
+SOURCE_FLAG_RE = re.compile(rf"(?<![\w-]){LONG_OPTION}(?![\w/-]|\.\w)")
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 SEMVER_MENTION_RE = re.compile(r"\bv?(\d+\.\d+\.\d+)\b")
 ANALYTICS_EVENT_RE = re.compile(r"(?m)^-\s*event:\s*`?([A-Za-z0-9_.:-]+)`?")
 
 
-def _collect_code_corpus(repo: Path) -> str:
+def _collect_code_corpus(repo: Path) -> Tuple[str, Set[str]]:
     chunks: List[str] = []
+    flags: Set[str] = set()
     for fpath in iter_source_files(repo, (".py", ".js", ".ts", ".tsx", ".sh", ".ps1", ".go", ".rs", ".json")):
-        rel = str(fpath.relative_to(repo))
+        rel = fpath.relative_to(repo).as_posix()
         if rel.startswith(("docs/", "uat/", "tests/")):
             continue
         try:
-            chunks.append(fpath.read_text(encoding="utf-8", errors="ignore"))
+            source = fpath.read_text(encoding="utf-8", errors="ignore")
+            chunks.append(source)
+            flags.update(SOURCE_FLAG_RE.findall(source))
         except OSError:
             pass
-    return "\n".join(chunks)
+    return "\n".join(chunks), flags
 
 
 def _check_markdown_links(repo: Path, doc_path: Path, text: str) -> List[Dict[str, Any]]:
@@ -73,7 +78,7 @@ def _audit_html_seo(repo: Path) -> List[Dict[str, Any]]:
     issues: List[Dict[str, Any]] = []
     html_files = iter_source_files(repo, (".html",))
     for fpath in html_files[:10]:
-        rel = str(fpath.relative_to(repo))
+        rel = fpath.relative_to(repo).as_posix()
         if rel.startswith(("tests/", "uat/")):
             continue
         text = fpath.read_text(encoding="utf-8", errors="ignore")
@@ -120,6 +125,7 @@ def _audit_doc_claims(
     doc: Path,
     actual_versions: Set[str],
     code_corpus: str,
+    flags: Set[str],
 ) -> List[Dict[str, Any]]:
     rel = str(doc.relative_to(repo))
     text = doc.read_text(encoding="utf-8", errors="ignore")
@@ -127,7 +133,16 @@ def _audit_doc_claims(
 
     for match in FLAG_REF_RE.finditer(text):
         flag = match.group(1)
-        if flag in ("--help", "--version", "--json", "--strict") or flag in code_corpus:
+        if flag in flags:
+            continue
+        if flag == "--help":
+            # Many CLI frameworks synthesize help. Do not execute the target to find out.
+            issues.append({
+                "rule": "check-generated-help", "severity": "low", "file": rel,
+                "line": text.count("\n", 0, match.start()) + 1,
+                "message": "The source has no literal --help option. The framework may generate it.",
+                "remediation": "Confirm the documented command in a clean installation.",
+            })
             continue
         issues.append({
             "rule": "unverified-cli-flag",
@@ -228,11 +243,11 @@ def run_market_audit(
         return {"status": "error", "error": f"Unknown market action: {action}"}
 
     actual_versions: Set[str] = set(known_versions(repo).values())
-    code_corpus = _collect_code_corpus(repo)
+    code_corpus, flags = _collect_code_corpus(repo)
     docs = [repo / rel for rel in ("README.md", ".agents/product-marketing.md", "llms.txt") if (repo / rel).is_file()]
     findings = _check_readme_basics(repo) + _audit_html_seo(repo)
     for doc in docs:
-        findings.extend(_audit_doc_claims(repo, doc, actual_versions, code_corpus))
+        findings.extend(_audit_doc_claims(repo, doc, actual_versions, code_corpus, flags))
     payload = _summarize_market(repo, docs, findings)
     if record_receipt:
         payload["receipt_digest"] = StateDB(data_dir).record_receipt(repo, "market", payload["status"], payload["summary"], payload, head_sha=payload["head_sha"])["digest"]

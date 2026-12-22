@@ -1,6 +1,6 @@
 # Product Marketing Spine: Anvil
 
-- **Version:** `1.3.0`
+- **Version:** `1.4.0`
 - **ICP:** Staff/principal engineers, AI-native founders, and product builders using Antigravity, Claude Code, Cursor, or Codex who want production-grade, secure, concise, easily upgradable software without mega-plugin token bloat.
 - **One-Line Positioning:** One zero-dependency engineering plugin covering Research through Maintain with deterministic code-quality, OWASP security, black-box UAT, clean-room shipping, and code-truth marketing gates.
 - **Differentiation:** Combines Boy-Scout diff-ratcheted code maintainability, mechanically evidence-enforced black-box UAT ledgers, OWASP 2025/Agentic static + hook defenses, clean-room 1-click install/upgrade verification, and code-truth GTM claim verification inside a `<3.5 KB` always-on footprint using pure Python 3.9+ stdlib.

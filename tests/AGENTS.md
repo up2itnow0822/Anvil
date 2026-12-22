@@ -18,6 +18,8 @@ Use temporary roots for mutable state. Keep the default suite runnable without o
 - Run `claude_install.py` and `codex_install.py` separately with real host binaries. Each needs a temporary home, a local marketplace, doctor from the installed cache and proof of installation and removal. Keep these tests free of logins and model calls.
 - `quality_tools.py` exercises real analyzer binaries. The Linux job uses the test-only locks in `analyzers/`, a temporary installation outside the checkout and `ANVIL_BIN` from the extracted Codex ZIP. Test missing diagnostics, incomplete runs, recovery and project file preservation.
 - Exercise context thresholds across real invocations. Keep partial, missing and malformed usage records distinct from measured low counts.
+- Run `test_ship_smoke.py` and `test_ship_changelog.py` against real committed trees, unavailable objects and invalid ranges. Keep a passing control for each failure mode. Exercise automatic runner selection, skipped tests, timeout output, process cleanup and CLI claims in `test_release_diagnostics.py` and the smoke tests.
+- Check simultaneous solution writes and rollback, quoted FTS terms, feedback cursors and full report recovery in `test_state_parity.py` and `test_result_budget.py`.
 
 ## Work Guidance
 Prove the original failure and include the corresponding successful case.

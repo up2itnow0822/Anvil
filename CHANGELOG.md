@@ -2,6 +2,14 @@
 
 All notable changes to `anvil` are documented in this file.
 
+## [1.4.0] - 2026-12-22
+### Fixed
+- Smoke tests use the files committed at Git HEAD. An ignored local file can no longer make a broken package pass. Automatic Python smoke rejects empty and entirely skipped runs. Node projects with a tests directory now use their package script. Timed-out smoke runs preserve output and stop the POSIX process group.
+- Documentation checks flag unsupported options even if they are prefixes of longer names. Generated help receives an advisory when no literal appears in source.
+- Release notes include the entire Git range and explain when history is incomplete. Large reports keep distinct local files.
+- Same-title decisions retain separate Markdown files. Searches find terms such as `Cargo.toml` and `React.useEffect`.
+- Feedback counts include the whole queue. Use `--before-id` to read the next page.
+
 ## [1.3.0] - 2026-12-22
 ### Changed
 - Quality checks submit all selected paths to Ruff, Biome, ESLint and Pyright. TypeScript checks project configurations and references. An incomplete run fails the receipt and retains diagnostics from earlier batches.

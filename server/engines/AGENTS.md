@@ -22,6 +22,10 @@ Engines own the assessment and its supporting evidence. The parent owns dispatch
 - Doctor runs the CLI and applicable MCP and hook probes from the bundle root with a minimal PATH and disposable state. Use known launch commands, check retained SQLite read-only and report omitted checks with `skipped` and `detail`. Preserve native Windows staging and Claude-specific hook output.
 - For retained state, read live SQLite journals through SQLite. Inspect a closed database in a private temporary copy to avoid creating journal files in the installation.
 - For full Antigravity, Claude and Cursor installs, `doctor_hosts.py` identifies the host from the loaded runtime's installed or staging path. Validate the selected adapter files and declared commands against installer paths. Run only that host's synthetic events from the loaded copy.
+- Use `committed_source.py` for Git identities, regular tree validation and blob checks. Smoke always uses committed HEAD inside Git. Keep independent directory checks labeled. Never retry failed Git preparation as a directory check. Keep review exports restricted to clean checkouts.
+- Require an exercised test for automatic Python smoke. Honor explicit commands’ own exit codes. On POSIX isolate the smoke process group and stop it on timeout.
+- Market checks compare whole documented options with tokens in source files. A missing literal help option is advisory because CLI frameworks can supply it. Never execute a project to discover its options.
+- `changelog.py` resolves both revisions before reading the complete range. Reject unresolved, ambiguous and incomplete Git history. Only the transport can abbreviate release notes.
 
 ## Work Guidance
 Use a passing control alongside each regression that rejects a release or a check.
