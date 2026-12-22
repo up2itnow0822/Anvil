@@ -6,10 +6,13 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import closing
 from pathlib import Path
+
+from server.state_setup import initialize_state
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = r'''
@@ -119,6 +122,42 @@ class StateStartupTests(unittest.TestCase):
             with closing(sqlite3.connect(str(root / "state.sqlite"))) as conn:
                 self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                 self.assertIsNotNone(conn.execute("SELECT name FROM sqlite_master WHERE name='receipts'").fetchone())
+
+    def test_schema_statements_share_one_lock_budget(self) -> None:
+        # Each new table meets a different short writer. If SQLite waits
+        # per statement, all of them can succeed long after the deadline.
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "state.sqlite"
+            with closing(sqlite3.connect(db)) as conn, closing(
+                sqlite3.connect(db, check_same_thread=False)
+            ) as writer:
+                conn.execute("PRAGMA journal_mode=WAL")
+                statements = [f"CREATE TABLE IF NOT EXISTS part_{i} (x);" for i in range(20)]
+                seen = set()
+                releases = []
+
+                def hold_first_attempt(sql: str) -> None:
+                    if sql in statements and sql not in seen:
+                        writer.execute("BEGIN IMMEDIATE")
+                        seen.add(sql)
+                        release = threading.Timer(0.04, writer.rollback)
+                        releases.append(release)
+                        release.start()
+
+                conn.set_trace_callback(hold_first_attempt)
+                try:
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                        initialize_state(conn, "".join(statements), time.monotonic() + 0.5)
+                finally:
+                    conn.set_trace_callback(None)
+                    for release in releases:
+                        release.join()
+                self.assertGreaterEqual(len(seen), 2)
+                self.assertLess(len(seen), len(statements))
+                initialize_state(conn, "".join(statements), time.monotonic() + 2)
+                self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                self.assertEqual(len(tables), len(statements))
 
     def test_persistent_lock_is_bounded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

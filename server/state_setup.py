@@ -15,10 +15,10 @@ def _is_contention(exc: sqlite3.OperationalError) -> bool:
 
 def initialize_state(conn: sqlite3.Connection, schema: str, deadline: float) -> None:
     """Retry only the idempotent setup statements until the shared deadline."""
+    # A SQLite busy timeout renews on each statement in executescript.
+    # Keep all lock waits here instead, on this setup-only connection.
+    conn.execute("PRAGMA busy_timeout=0")
     while True:
-        remaining = max(0.0, deadline - time.monotonic())
-        # Limit each SQLite wait so retries also cover immediate BUSY returns.
-        conn.execute(f"PRAGMA busy_timeout={min(100, int(remaining * 1000))}")
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
@@ -29,3 +29,5 @@ def initialize_state(conn: sqlite3.Connection, schema: str, deadline: float) -> 
             if not _is_contention(exc) or remaining <= 0:
                 raise
             time.sleep(min(0.05, remaining))
+            if time.monotonic() >= deadline:
+                raise

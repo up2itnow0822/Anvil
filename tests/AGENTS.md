@@ -21,7 +21,7 @@ Use temporary roots for mutable state. Keep the default suite runnable without o
 - Run `test_ship_smoke.py` and `test_ship_changelog.py` against real committed trees, unavailable objects and invalid ranges. Keep a passing control for each failure mode. Exercise automatic runner selection, skipped tests, timeout output, process cleanup and CLI claims in `test_release_diagnostics.py` and the smoke tests.
 - Check simultaneous solution writes and rollback, quoted FTS terms, feedback cursors and full report recovery in `test_state_parity.py` and `test_result_budget.py`.
 - Compare full and focused imports across a mixed-language project in `test_repo_map.py`. Check same-name files, excluded caches and real CLI and MCP output.
-- Reassemble complete reports through the transports in `test_result_pages.py`. Test fresh and warm database starts, row counts, integrity, lock release and the timeout in `test_state_startup.py`.
+- Reassemble complete reports through the transports in `test_result_pages.py`. Test fresh and warm database starts, row counts, integrity, lock release and a shared timeout across successive schema locks in `test_state_startup.py`.
 - Test legacy and per-request MCP on real stdio and loopback HTTP in `test_mcp_versions.py`. Preserve direct calls without discovery and check errors before writes.
 - Run `analyzers/mcp-client.mjs` beside its locked dependencies with `ANVIL_BIN` set to the packaged CLI. Check each client mode, error callbacks and complete reconstruction through the public tools. Keep the SDK out of the shipped plugin.
 
