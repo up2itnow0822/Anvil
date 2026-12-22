@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 
 from ..common import git_head_sha, run_proc
 
@@ -46,8 +46,24 @@ def stamped_revision(path: Path) -> Optional[str]:
     return None
 
 
+def _evidence_paths(ledger: dict) -> Set[str]:
+    latest = {c["id"]: c for c in ledger.get("checks", [])}
+    evidence = (c["evidence_path"].replace("\\", "/") for c in latest.values())
+    return {path for path in evidence if path.startswith("uat/evidence/")}
+
+
+def _failed_artifacts(repo: Path, revision: str) -> Set[str]:
+    code, text, _ = run_proc(["git", "cat-file", "blob", f"{revision}:uat/ledger.json"], cwd=repo, timeout=5)
+    if code:
+        return set()
+    try:
+        return _evidence_paths(json.loads(text))
+    except (ValueError, TypeError, AttributeError, KeyError):
+        return set()
+
+
 def same_product_revision(
-    repo: Path, tested: str, head: str, ledger: Optional[Dict[str, Any]] = None,
+    repo: Path, tested: str, head: str, ledger: Optional[Dict[str, Any]] = None, *, failed: bool = False,
 ) -> bool:
     """Allow release records and checked artifacts, never an arbitrary uat/ subtree."""
     if tested == head:
@@ -57,6 +73,8 @@ def same_product_revision(
     code, paths, _ = run_proc(
         ["git", "diff", "--name-only", "--no-renames", "-z", tested, head, "--"], cwd=repo, timeout=5,
     )
-    latest = {c["id"]: c for c in (ledger or {}).get("checks", [])}
-    artifacts = {c["evidence_path"] for c in latest.values() if c["evidence_path"].startswith("uat/evidence/")}
-    return code == 0 and set(paths.split("\0")) <= RECORDS | artifacts | {""}
+    changed = set(paths.split("\0")) - RECORDS - _evidence_paths(ledger or {}) - {""}
+    # A later failure may add its own tracked captures. Only widen the veto, never a pass.
+    if failed and changed and all(p.startswith("uat/evidence/") for p in changed):
+        changed -= _failed_artifacts(repo, tested)
+    return code == 0 and not changed

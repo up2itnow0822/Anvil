@@ -24,4 +24,5 @@ Unit tests prove internal code; UAT proves the real product works as its user wi
 4. **Verify Traceability & Finalize:**
    - Call `anvil_uat(action="verify_ears")` if `SPEC.md` exists to ensure 100% `REQ-*` coverage.
    - Call `anvil_uat(action="finalize")` to render `uat/UAT-LOG.md` and emit the SHA-256 HEAD-pinned `uat` receipt.
-   - Proceed to `anvil-ship` only when `finalize` returns `status: "pass"`.
+   - In a fresh checkout with the original ledger and evidence, call `anvil_uat(action="revalidate")` to check the candidate without editing the log. It records the result locally and does not rerun captured commands. Check `capture_heads` for stamped evidence, `recorded_heads` for check records and `head_sha` for the current revision.
+   - Proceed to `anvil-ship` only after the current evidence passes. A source change requires new captures.

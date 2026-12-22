@@ -8,8 +8,11 @@ Engines own the assessment and its supporting evidence. The parent owns dispatch
 
 ## Local Contracts
 - A UAT pass requires the latest passing checks, matching evidence, and complete requirement coverage where a specification exists.
+- Share evidence checks and receipts between UAT finalization and revalidation. Only finalization writes the log. Distinguish capture, recording and revalidation revisions. Recheck requirements when crediting a receipt.
+- Read release requirements and test references from the committed tree through `uat_requirements.py`, including sparse checkouts. The newest receipt for the same product controls, including failed rechecks on records-only commits.
 - `uat_revision.py` checks product state at both ends of a built-in capture. A recorded fix requires new passing evidence across the ledger.
 - Shipping requires a Git commit, a readable worktree, fresh stage receipts and a matching ledger digest. A commit recording UAT results must preserve the tested product and the evidence behind the receipt.
+- Base review scope on one clean commit and tree. Export only on request, outside the repository. Verify paths, bytes and executable bits against Git. Neither inventory nor export issues a receipt.
 - Keep optional analyzer integrations separate from the standard-library checks.
 - Use `version_sync.py` for manifest inspection, staged edits and verification. Keep `version_toml.py` compatible with Python 3.9. Only edit unambiguous static declarations. Preserve unrelated content, report failed restoration and leave concurrent edits alone. Marketing can use partial evidence. Release gates require a complete scan.
 - `doctor_layout.py` identifies the loaded bundle and checks its required manifests, launchers and content. Keep full, Claude plugin, Desktop MCPB, ChatGPT and Codex requirements aligned with the archive builder.

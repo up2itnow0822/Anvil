@@ -1,6 +1,7 @@
-"""Regression tests for release receipts and black-box acceptance evidence."""
+"""Regression tests for release receipts and black-box acceptance evidence (REQ-009)."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -185,6 +186,120 @@ class TestReleaseEvidence(unittest.TestCase):
         preflight = run_ship_tool("preflight", **self.options)
         self.assertEqual(preflight["status"], "pass", preflight)
         self.assertEqual(preflight["head_sha"], release_head)
+        self.assertEqual(len(preflight["checks"]), 6)
+        self.assertEqual(preflight["external_clearance"], "not_evaluated")
+        self.assertIn("local", preflight["summary"].lower())
+
+    def test_revalidate_issues_a_fresh_receipt_without_rewriting_history(self) -> None:
+        tested = self.start_uat()
+        evidence = self.record("ready")
+        initial = self.uat("finalize")
+        log = self.repo / initial["log_path"]
+        original = log.read_bytes()
+        self.git("add", "-f", evidence.relative_to(self.repo).as_posix())
+        candidate = self.commit("Commit results", "uat")
+        self.assertNotEqual(tested, candidate)
+        self.options["data_dir"] = self.data_dir.parent / "fresh"
+        result = self.uat("revalidate")
+        self.assertEqual(result["status"], "pass", result)
+        self.assertEqual(result["head_sha"], candidate)
+        self.assertEqual(result["recorded_heads"], [tested])
+        self.assertFalse(result["log_written"])
+        self.assertEqual(initial["ledger_digest"], result["ledger_digest"])
+        self.assertEqual(log.read_bytes(), original)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.stage_quality_and_security()
+        self.assertEqual(run_ship_tool("preflight", **self.options)["status"], "pass")
+
+        capture = evidence.read_bytes()
+        evidence.write_bytes(capture + b"changed")
+        self.assertEqual(self.uat("revalidate")["status"], "fail")
+        evidence.write_bytes(capture)
+        failed = run_ship_tool("preflight", **self.options)
+        self.assertFalse(next(c["pass"] for c in failed["checks"] if c["name"] == "head_receipt_uat"))
+        self.assertEqual(log.read_bytes(), original)
+        self.assertEqual(self.uat("revalidate")["status"], "pass")
+        (self.repo / "app.py").write_text("print('new')\n", encoding="utf-8")
+        self.commit("Change the product", "app.py")
+        self.assertEqual(self.uat("revalidate")["status"], "fail")
+        self.assertEqual(log.read_bytes(), original)
+
+    def test_revalidation_distinguishes_captured_and_recorded_revisions(self) -> None:
+        tested = self.start_uat()
+        capture = self.uat("capture_cli", name="before", command=[sys.executable, "app.py"])
+        (self.repo / "CHANGELOG.md").write_text("# Release notes\n", encoding="utf-8")
+        recorded = self.commit("Update release notes", "CHANGELOG.md")
+        self.uat("record_check", check_id="before", outcome="PASS",
+                 evidence_path=capture["evidence_path"], req_ids=["REQ-READY"])
+        result = self.uat("revalidate")
+        self.assertEqual(result["status"], "pass", result)
+        self.assertEqual(result["capture_heads"], [tested])
+        self.assertEqual(result["recorded_heads"], [recorded])
+
+    def test_receipts_cannot_credit_temporarily_relaxed_requirements(self) -> None:
+        self.start_uat()
+        spec = self.repo / "SPEC.md"
+        original = spec.read_bytes()
+        stricter = original + b"- REQ-MISSING: Uncovered new requirement.\n"
+        spec.write_bytes(stricter)
+        self.commit("Extend contract", "SPEC.md")
+        self.record("current")
+        self.commit("Record results", "uat/ledger.json")
+        self.assertEqual(self.uat("revalidate")["status"], "fail")
+        spec.write_bytes(original)
+        self.assertEqual(self.uat("revalidate")["status"], "fail")
+        self.assertEqual(self.uat("verify_ears")["status"], "pass")
+        self.uat("finalize")
+        spec.write_bytes(stricter)
+        self.commit("Record log", "uat/UAT-LOG.md")
+        self.stage_quality_and_security()
+        preflight = run_ship_tool("preflight", **self.options)
+        self.assertEqual(preflight["status"], "fail", preflight)
+        self.assertEqual([c["name"] for c in preflight["checks"] if not c["pass"]], ["head_receipt_uat"])
+
+    def test_missing_ledger_revalidation_invalidates_an_earlier_receipt(self) -> None:
+        self.start_uat()
+        self.record("ready")
+        self.commit("Record results", "uat/ledger.json")
+        self.assertEqual(self.uat("revalidate")["status"], "pass")
+        ledger = self.repo / "uat/ledger.json"
+        original = ledger.read_bytes()
+        ledger.unlink()
+        self.assertEqual(self.uat("revalidate")["status"], "fail")
+        ledger.write_bytes(original)
+        self.stage_quality_and_security()
+        self.assertEqual(run_ship_tool("preflight", **self.options)["status"], "fail")
+
+    def test_legacy_windows_evidence_paths_survive_a_records_only_commit(self) -> None:
+        tested = self.start_uat()
+        evidence = self.record("cross-platform")
+        path = self.repo / "uat/ledger.json"
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+        check = ledger["checks"][-1]
+        check["evidence_path"] = check["evidence_path"].replace("/", "\\")
+        path.write_text(json.dumps(ledger), encoding="utf-8")
+        self.git("add", "-f", evidence.relative_to(self.repo).as_posix())
+        self.commit("Record Windows acceptance results", "uat")
+        result = self.uat("revalidate")
+        self.assertEqual(result["status"], "pass", result)
+        self.assertEqual(result["capture_heads"], [tested])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_ignored_local_tests_cannot_supply_release_coverage(self) -> None:
+        self.start_uat()
+        spec = self.repo / "SPEC.md"
+        spec.write_bytes(spec.read_bytes() + b"- REQ-EXTRA: covered by the local test\n")
+        self.commit("New requirement", "SPEC.md")
+        self.record("ready")
+        self.git("config", "core.excludesFile", str(self.data_dir.parent / "ignores"))
+        (self.data_dir.parent / "ignores").write_text("test_local.py\n", encoding="utf-8")
+        extra = self.repo / "test_local.py"
+        extra.write_text("def test_extra():  # REQ-EXTRA\n    assert 1 + 1 == 2\n", encoding="utf-8")
+        self.assertEqual(self.uat("revalidate")["ears"]["uncovered"], ["REQ-EXTRA"])
+        self.git("add", "-f", "test_local.py")
+        self.commit("Include the test in the product", "test_local.py")
+        self.record("with-test")
+        self.assertEqual(self.uat("revalidate")["status"], "pass")
 
     def test_preflight_requires_a_real_git_head(self) -> None:
         db = StateDB(self.data_dir)
@@ -196,3 +311,66 @@ class TestReleaseEvidence(unittest.TestCase):
         self.assertEqual(preflight["status"], "fail", preflight)
         checks = {check["name"]: check["pass"] for check in preflight["checks"]}
         self.assertFalse(checks["git_clean"])
+
+    def test_sparse_checkout_cannot_skip_a_committed_spec(self) -> None:
+        self.start_uat()
+        spec = self.repo / "SPEC.md"
+        spec.write_bytes(spec.read_bytes() + b"- REQ-MISSING: verify this too.\n")
+        self.commit("Add a requirement", "SPEC.md")
+        self.record("ready")
+        self.commit("Record results", "uat")
+        self.assertEqual(self.uat("revalidate")["status"], "fail")
+        self.git("sparse-checkout", "set", "--no-cone", "/*", "!/SPEC.md")
+        self.assertFalse(spec.exists())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.uat("revalidate")["ears"]["uncovered"], ["REQ-MISSING"])
+
+    def test_failed_revalidation_on_different_product_does_not_hide_main(self) -> None:
+        self.start_uat()
+        self.record("ready")
+        self.assertEqual(self.uat("finalize")["status"], "pass")
+        self.commit("Record results", "uat")
+        self.stage_quality_and_security()
+        self.assertEqual(run_ship_tool("preflight", **self.options)["status"], "pass")
+        self.git("switch", "-c", "different")
+        (self.repo / "app.py").write_bytes(b"print('later')\n")
+        self.commit("Different product", "app.py")
+        self.assertEqual(self.uat("revalidate")["status"], "fail")
+        self.git("switch", "main")
+        self.assertEqual(run_ship_tool("preflight", **self.options)["status"], "pass")
+
+    def test_commit_cannot_substitute_a_link_name_for_the_specification(self) -> None:
+        self.start_uat()
+        spec = self.repo / "SPEC.md"
+        spec.rename(self.repo / "contract.md")
+        spec.symlink_to("contract.md")
+        self.commit("Link the specification", ".")
+        self.record("ready")
+        result = self.uat("revalidate")
+        self.assertEqual(result["status"], "fail", result)
+        self.assertIn("regular file", result["ears"]["error"])
+
+    def test_release_ignores_an_untracked_local_specification(self) -> None:
+        self.start_uat()
+        self.git("rm", "--cached", "SPEC.md")
+        (self.repo / ".gitignore").write_text("uat/evidence/\nSPEC.md\n", encoding="utf-8")
+        self.commit("Project has no committed spec", ".gitignore")
+        (self.repo / "SPEC.md").write_text("REQ-LOCAL\n", encoding="utf-8")
+        self.record("ready")
+        self.assertEqual(self.uat("verify_ears")["uncovered"], ["REQ-LOCAL"])
+        self.assertEqual(self.uat("revalidate")["status"], "pass")
+
+    def test_newer_failure_with_a_new_tracked_capture_overrides_earlier_receipt(self) -> None:
+        self.start_uat()
+        self.record("ready")
+        self.uat("finalize")
+        self.commit("Initial results", "uat")
+        self.stage_quality_and_security()
+        self.git("switch", "-c", "recheck")
+        failed = self.record("failed", expected="different")
+        self.git("add", "-f", failed.relative_to(self.repo).as_posix())
+        self.commit("Publish failed recheck with evidence", "uat")
+        self.assertEqual(self.uat("revalidate")["status"], "fail")
+        self.git("switch", "main")
+        preflight = run_ship_tool("preflight", **self.options)
+        self.assertEqual([c["name"] for c in preflight["checks"] if not c["pass"]], ["head_receipt_uat"])

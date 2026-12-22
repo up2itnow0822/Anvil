@@ -21,7 +21,9 @@ Use this skill to move a UAT-verified build cleanly to a 1-click installable, ea
    - Confirm upgrades preserve user data/settings, support non-destructive rollback or previous-version reinstall, and do not break existing schemas or CLI flags without a migration path.
 4. **Run Ship Preflight Gate:**
    - Call `anvil_ship(action="preflight")` to verify clean git tree, synced SemVer, release docs (`README.md`, `LICENSE`, `CHANGELOG.md`), and fresh `HEAD`-pinned `quality`, `security`, and `uat` receipts.
-   - Keep the finalized ledger and referenced evidence available. Regenerate older receipts that lack a ledger digest. The dirty-tree option still requires a valid Git commit.
+   - Keep the finalized ledger and original evidence available. On a clean candidate call `anvil_uat(action="revalidate")` to refresh the receipt without rewriting the log. The dirty-tree option still requires a valid Git commit.
+   - Treat all six gates as local evidence. For an independent assessment, call `anvil_ship(action="review_scope")` on the final clean commit. Check its full commit and tree against the reviewer’s report. Do not substitute a PR head, successful CI job or UAT revision.
+   - Only when a portable source copy is needed, add `export_source=true` to that call. The local ZIP includes all committed files, even tracked evidence. Review contents and permissions before any external transfer. Recheck the ZIP digest at receipt. Confirm coverage, exclusions, limitations and dispositions independently.
    - For Anvil itself, run `python3 scripts/build-dist.py` in a fresh process. The builder requires valid, matching declarations in the required source manifests and checks the loaded runtime before writing the archives.
 5. **Respect One-Way Doors:**
    - Local install/upgrade (`./scripts/install.sh --upgrade --doctor`) can run directly.

@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "anvil",
   "displayName": "Anvil",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Full-lifecycle engineering plugin: Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with deterministic quality, OWASP security, and release gates.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

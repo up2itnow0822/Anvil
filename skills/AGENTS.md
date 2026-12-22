@@ -8,6 +8,7 @@ Skills own user journeys and tool sequences. The root owns the always-on rules a
 
 ## Local Contracts
 Keep each skill in a named directory with a SKILL.md entry point. Match the action names and fields in the MCP schema.
+Explain which command writes the acceptance log, what a review export includes and which decisions remain with the independent reviewer.
 
 ## Work Guidance
 Keep detailed workflow guidance out of the always-on rule file.

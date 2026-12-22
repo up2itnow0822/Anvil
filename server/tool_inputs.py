@@ -52,12 +52,12 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     },
     {
         "name": "anvil_uat",
-        "description": "Mechanically evidence-enforced black-box UAT ledger: init, capture_cli, capture_http, record_check, record_fix, verify_ears, finalize, status.",
+        "description": "Capture and verify black-box UAT evidence. Finalize writes the log and receipt. Revalidate checks the same evidence and writes only the receipt.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "action": {"type": "string", "enum": ["init", "capture_cli", "capture_http", "record_check", "record_fix", "verify_ears", "finalize", "status"]},
+                "action": {"type": "string", "enum": ["init", "capture_cli", "capture_http", "record_check", "record_fix", "verify_ears", "finalize", "revalidate", "status"]},
                 "cwd": {"type": "string"},
                 "title": {"type": "string"},
                 "journeys": {"type": "array", "description": "Journey names for init.", "items": {"type": "string"}},
@@ -82,12 +82,13 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     },
     {
         "name": "anvil_ship",
-        "description": "Release engineering tool: preflight (HEAD-pinned receipts check), version_sync, changelog synthesis, clean_room_smoke (ephemeral isolated install+doctor).",
+        "description": "Local preflight, review_scope for committed sources, version_sync, changelog and clean_room_smoke. External clearance is separate.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "action": {"type": "string", "enum": ["preflight", "version_sync", "changelog", "clean_room_smoke"]},
+                "action": {"type": "string", "enum": ["preflight", "review_scope", "version_sync", "changelog", "clean_room_smoke"]},
+                "export_source": {"type": "boolean", "description": "With review_scope, write a verified ZIP of all committed files to private local state. No upload."},
                 "cwd": {"type": "string"},
                 "version": {"type": "string", "description": "Set and verify static SemVer declarations with version_sync. Omit for a read-only check."},
                 "since": {"type": "string"},

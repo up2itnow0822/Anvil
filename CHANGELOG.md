@@ -2,6 +2,14 @@
 
 All notable changes to `anvil` are documented in this file.
 
+## [1.2.0] - 2026-12-22
+### Added
+- `anvil uat revalidate` checks saved evidence and records the result without rewriting the acceptance log.
+- `anvil ship review_scope` identifies the committed tree and optionally exports a verified source ZIP for an independent reviewer.
+
+### Changed
+- Ship preflight rechecks requirement coverage and explicitly labels its six local gates. Independent release clearance remains a separate decision.
+
 ## [1.1.0] - 2026-12-13
 ### Added
 - Exact transcript token and prompt-cache hit-rate telemetry in `PreInvocation` (`input_tokens + cache_read_tokens` tail-64 KB reader for Antigravity & Claude Code transcripts).

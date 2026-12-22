@@ -1,7 +1,6 @@
 """Release engineering engine: preflight, semver sync, changelog, clean-room smoke, rollback check."""
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import tempfile
@@ -11,7 +10,8 @@ from typing import Any, Dict, List, Optional
 
 from ..common import IGNORE_DIRS, git_branch, git_head_sha, resolve_repo_root, run_proc
 from ..state_db import StateDB
-from .uat_ledger import receipt_matches_ledger
+from .review_scope import review_scope
+from .uat_ledger import latest_product_receipt
 from .version_sync import sync_versions as _sync_versions
 
 
@@ -81,15 +81,12 @@ def _clean_room_smoke(repo: Path, smoke_command: Optional[List[str]] = None, tim
 
 def _latest_valid_uat_receipt(repo: Path, db: StateDB, head: str) -> Optional[Dict[str, Any]]:
     with db._connect() as conn:
-        row = conn.execute(
+        rows = conn.execute(
             "SELECT status, digest, head_sha, payload_json FROM receipts "
-            "WHERE repo_root = ? AND stage = 'uat' ORDER BY created_at DESC, id DESC LIMIT 1",
+            "WHERE repo_root = ? AND stage = 'uat' ORDER BY created_at DESC, id DESC",
             (str(repo),),
-        ).fetchone()
-    if not row or row["status"] != "pass":
-        return None
-    ledger_digest = json.loads(row["payload_json"]).get("ledger_digest")
-    return dict(row) if receipt_matches_ledger(repo, head, row["head_sha"], ledger_digest) else None
+        )
+        return latest_product_receipt(repo, head, rows)
 
 
 def _git_check(repo: Path, head: str, require_clean: bool) -> Dict[str, Any]:
@@ -124,8 +121,12 @@ def _preflight(repo: Path, data_dir: Optional[Path], require_clean_git: bool = T
         {"name": "release_docs", "pass": has_docs, "detail": f"README+LICENSE+CHANGELOG present={has_docs}"},
     ]
     status = "pass" if all(c["pass"] for c in checks) else "fail"
-    summary = f"Ship preflight {status.upper()}: {sum(1 for c in checks if c['pass'])}/{len(checks)} gates passed on HEAD {head[:10]}."
-    payload = {"status": status, "head_sha": head, "branch": git_branch(repo), "versions": versions["versions"], "checks": checks, "summary": summary}
+    summary = (f"Ship preflight {status.upper()}: {sum(1 for c in checks if c['pass'])}/{len(checks)} "
+               f"local gates passed on HEAD {head[:10]}. Independent clearance was not evaluated.")
+    payload = {
+        "status": status, "head_sha": head, "branch": git_branch(repo), "versions": versions["versions"],
+        "checks": checks, "external_clearance": "not_evaluated", "summary": summary,
+    }
     payload["receipt_digest"] = db.record_receipt(repo, "ship", status, summary, payload, head_sha=head)["digest"]
     return payload
 
@@ -138,7 +139,10 @@ def run_ship_tool(
 ) -> Dict[str, Any]:
     repo = resolve_repo_root(cwd)
     act = (action or "preflight").strip().lower()
+    if kwargs.get("export_source") and act != "review_scope":
+        return {"status": "error", "error": "export_source requires the review_scope action."}
     dispatch = {
+        "review_scope": lambda: review_scope(repo, data_dir, kwargs.get("export_source", False)),
         "preflight": lambda: _preflight(repo, data_dir, require_clean_git=bool(kwargs.get("require_clean_git", True))),
         "version_sync": lambda: _sync_versions(repo, kwargs.get("version")),
         "changelog": lambda: _build_changelog(repo, kwargs.get("since")),

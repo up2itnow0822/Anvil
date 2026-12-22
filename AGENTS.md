@@ -14,6 +14,7 @@
 8. **Installation CI:** The required `build` job must fail if the POSIX matrix, native Windows installer or either real host check fails or is skipped. Pin the Claude Code and Codex CLI archives to official releases and SHA-256 digests. Verify before extraction and run the host tests offline in temporary profiles without account credentials.
 9. **Release versions:** Use the same static version checks for shipping and distribution. A setter must verify the files on disk before reporting success. Packaging must reject missing or inconsistent Anvil declarations before touching the output directory.
 10. **Distribution diagnostics:** Each of the five extracted archives must pass its own doctor checks. Keep full installer checks strict, explain intentional omissions and fail on missing required components.
+11. **Release evidence:** Keep the six local gates separate from independent release clearance. A source inventory, a verified archive or an engineering critique cannot grant clearance. Use a different model to critique each improvement and verify the result with real workflows before merging.
 
 ## Layout
 - `.antigravity-plugin/`, `.claude-plugin/`, `.cursor-plugin/` — platform manifests

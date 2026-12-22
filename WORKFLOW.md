@@ -1,4 +1,17 @@
-# Workflow: Build & Verify `anvil` v1.0 Full-Lifecycle Engineering Plugin
+# Workflow: Reproducible release evidence
+**Status:** verifying
+
+The candidate workflow keeps the product revision, check recording revision and release commit distinct. Use the [release guide](docs/release-evidence.md) to reproduce the handoff. The [goal](GOAL.md) tracks version acceptance and operating reviews.
+
+## v1.2 verification
+- [x] Reproduce the tracked-log change in a clean KYA checkout and verify the same 12 journeys and 27 requirements without rewriting it.
+- [x] Compare Git object IDs and ZIP contents. Check omitted and transformed entries, a missing Git revision and both MCP transports.
+- [x] Verify a clean-room upgrade and its retained state. The installed CLI and eight-tool MCP server passed doctor. Both local host tests passed offline.
+- [x] Repeat independent engineering review after correcting committed requirement coverage, branch-specific receipts and archive naming. See the [goal record](GOAL.md#work-log).
+- [x] Pass 127 tests on each of Python 3.9.6 and 3.14.10, including five extracted editions. Validate all five distribution checksums.
+- [ ] Confirm current PR checks and the upgraded primary installation. External assessment belongs to the release owner.
+
+## Original v1.0 workflow
 **Status:** complete
 **Objective:** Build, install live, dogfood, and adversarially UAT-verify `anvil` — a zero-bloat Antigravity-first (cross-platform portable) 7-stage engineering plugin with 8 deterministic MCP/CLI tools and lifecycle hooks.
 
