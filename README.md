@@ -1,6 +1,6 @@
 # Anvil
 
-**Full-lifecycle engineering plugin (`v1.4.0`) for Antigravity, Claude Code, Cursor, and Codex.**
+**Full-lifecycle engineering plugin (`v1.5.0`) for Antigravity, Claude Code, Cursor, and Codex.**
 
 Anvil unifies all 7 product engineering stages—**Research → Plan → Build → Review & UAT → Ship → Market → Maintain**—behind a zero-dependency Python 3.9+ stdlib MCP/CLI toolbelt, fast deterministic lifecycle hooks, and strict anti-bloat invariants.
 
@@ -58,6 +58,7 @@ The [CI workflow](.github/workflows/ci.yml) runs three installation checks and a
 | Claude Code on Linux or macOS | `python3 tests/claude_install.py -v` | Registers the local marketplace, installs and validates the cached plugin, runs the installed CLI and declared MCP command, then removes the plugin and marketplace. |
 | Codex on Linux or macOS | `python3 tests/codex_install.py -v` | Installs the built ZIP through a temporary local marketplace. Codex must report 11 enabled skills from its cache and all eight tools from the running MCP server before uninstall. |
 | Packaged quality tools on Linux or macOS | `ANVIL_BIN=/absolute/path/to/bin/anvil python3 tests/quality_tools.py -v` | Checks the CLI with Node, Ruff, Biome, ESLint, TypeScript and Pyright on PATH. CI uses the extracted Codex ZIP and locks in `tests/analyzers/`. |
+| Official MCP client on Linux or macOS | `ANVIL_BIN=/absolute/path/to/bin/anvil node tests/analyzers/mcp-client.mjs` | Run after installing the test dependencies with `npm ci --prefix tests/analyzers --ignore-scripts`. The client retrieves a complete map over stdio and loopback HTTP in five negotiation modes. CI installs dependencies outside the checkout and disables external networking for the test. |
 
 Set `CLAUDE_BIN` or `CODEX_BIN` to the absolute path of the matching executable if it is outside PATH. Windows coverage exercises the adapter commands directly. Desktop application registration for Antigravity and Cursor remains a separate check.
 
@@ -101,6 +102,30 @@ Pass list items as separate arguments and JSON objects as a single quoted argume
 
 Captures default to 30 seconds for commands and 15 seconds for HTTP. Clean-room smoke tests default to 45 seconds. Keep secrets out of command arguments and stored evidence. Manual receipts are for stages such as `plan` and `research`. The `quality`, `security`, `uat`, `ship` and `market` engines issue their own receipts.
 
+### Find the files behind a change
+
+Run `./bin/anvil map --focus server/engines/ --max-files 5` to see the five highest-ranked matches. Anvil ranks the project before filtering, so a file keeps its rank and links to files outside the selected directory. Compare `total_source_files` (matches before the limit) with `project_source_files` (the full inventory).
+
+The map shows up to eight symbols and six local imports per file. It recognizes Python packages, relative JavaScript and TypeScript paths, Lean modules and quoted C includes. It skips Lake's `.lake` cache. Check the compiler or project configuration for aliases, generated code and dynamic imports. Anvil reads source text without running project code.
+
+### Read a large report remotely
+
+When a response includes `result_id`, the preview has a saved JSON report. Keep the ID private and use the same Anvil data directory for subsequent calls. On the server you can also open the path in `_spilled_full_output` when present.
+
+Anvil budgets 5,800 characters per formatted tool result or page. MCP sends the same result as text and structured JSON, so the full message can be larger. Token usage varies by model and content.
+
+```sh
+./bin/anvil state result_read --result-id "$RESULT_ID" --offset 0
+```
+
+Over MCP, call `anvil_state` with `action` set to `result_read` and the returned `result_id`. Start at zero and pass each `next_offset` as the next `offset` until it is null. Concatenate the decoded `chunk` strings in order, then parse the combined JSON once. A page can end inside a JSON escape. Use `total_bytes` to check the combined ASCII length.
+
+### Connect an MCP client
+
+Use `scripts/run-mcp.sh` for stdio or `./bin/anvil mcp-http` for the local HTTP endpoint at `http://127.0.0.1:8765/mcp`. Set `ANVIL_MCP_TOKEN` in the server environment to require a matching bearer token. Keep the endpoint on loopback and use trusted clients. Tool calls can read project files and run commands with the server user's permissions.
+
+Anvil supports synchronous tool discovery and calls. Clients can use the legacy initialization handshake or the [2026-07-28 per-request protocol](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning). On HTTP, let the SDK mirror the request version, method and tool name in headers. A browser Origin must match the local endpoint. HTTP 405 on an authorized event-stream probe means this server uses direct responses. It offers no background stream or subscriptions.
+
 ### Verify documented options
 
 The market audit checks standalone long options in Markdown against literal option names across project source. It excludes tests, UAT records and documentation directories. A reference in source cannot establish which subcommand accepts it. Framework-generated help may need a manual check. Confirm dynamic options with the installed CLI and keep concrete examples in the option descriptions.
@@ -119,7 +144,7 @@ Run `./bin/anvil ship clean_room_smoke` to test committed Git files in a tempora
 
 Saving another decision with the same title creates a separate file. Existing notes stay in place. Search uses the first eight terms as alternatives and respects the index's word boundaries. Solutions are searchable across projects using the same data directory. Feedback and handoffs belong to the current repository.
 
-For the next feedback page, pass the returned `next_before_id` to `--before-id` and repeat until the value is null. A large result includes `_spilled_full_output`, the path to its complete local JSON. Use the cursor from the response you read. The preview's cursor follows its last visible item.
+For the next feedback page, pass the returned `next_before_id` to `--before-id` and repeat until the value is null. Use the cursor from the response you read. The preview's cursor follows its last visible item. [Retrieve the complete report](#read-a-large-report-remotely) for any shortened items.
 
 Handoff loads consume the latest pending handoff by default. Use the following command to leave it pending.
 

@@ -1,4 +1,4 @@
-"""Shared utilities: git helpers, bounded subprocesses, config, secret scrubbing, and token caps."""
+"""Git helpers, bounded subprocesses, config, secret scrubbing and JSON previews."""
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +13,9 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-MAX_RESPONSE_CHARS = 5800  # ~1,450 tokens cap per Invariant I-2
+from .result_pages import MAX_RESPONSE_CHARS as MAX_RESPONSE_CHARS
+from .result_pages import compact_result
+
 DEFAULT_TIMEOUT_SEC = 20
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -313,11 +315,14 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def iter_source_files(root: Path, extensions: Optional[Sequence[str]] = None) -> List[Path]:
+def iter_source_files(
+    root: Path, extensions: Optional[Sequence[str]] = None, *, extra_ignored_dirs: Sequence[str] = (),
+) -> List[Path]:
     ext_set = {e.lower() for e in extensions} if extensions else None
+    ignored = IGNORE_DIRS.union(extra_ignored_dirs)
     found: List[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORE_DIRS and not d.startswith(".anvil-"))
+        dirnames[:] = sorted(d for d in dirnames if d not in ignored and not d.startswith(".anvil-"))
         for fname in sorted(filenames):
             fpath = Path(dirpath) / fname
             if fpath.is_symlink():
@@ -341,88 +346,17 @@ def find_cli(name: str, repo_root: Optional[Path] = None) -> Optional[str]:
     return shutil.which(name)
 
 
-def _feedback_preview(payload: dict, path: str, max_chars: int) -> dict:
-    """Keep the cursor contiguous with what a remote caller can actually see."""
-    rows = payload["items"]
-    shown: List[dict] = []
-    page = {"items": shown, "next_before_id": payload["next_before_id"],
-            "_spilled_full_output": path, "items_truncated": len(rows)}
-    for row in rows:
-        shown.append(row)
-        page["next_before_id"] = row["id"]
-        if len(json.dumps(page, indent=2, default=str)) > max_chars:
-            shown.pop()
-            break
-    if not shown and rows:
-        shown.append({"id": rows[0]["id"], "truncated": True})
-    page["items_truncated"] = len(rows) - len(shown)
-    page["next_before_id"] = shown[-1]["id"] if page["items_truncated"] else payload["next_before_id"]
-    return page
-
-
-def _result_summary(payload: dict, path: str) -> dict:
-    result = {"status": payload.get("status", "ok"),
-              "summary": "Output exceeded the response budget. Read the complete local JSON.",
-              "_spilled_full_output": path}
-    for key in ("counts", "head_sha", "tree_sha", "open_feedback_count", "pending_handoff"):
-        if key in payload:
-            result[key] = payload[key]
-    if "open_feedback" in payload:
-        result["open_feedback"] = [{"id": row["id"], "truncated": True} for row in payload["open_feedback"]]
-    return result
-
-
 def cap_payload(
     payload: Dict[str, Any],
     data_dir: Optional[Path] = None,
     label: str = "anvil",
     max_chars: int = MAX_RESPONSE_CHARS,
 ) -> Dict[str, Any]:
-    """Enforce Invariant I-2 (~1,500-token cap), spilling full JSON to scratch when needed."""
-    serialized = json.dumps(payload, indent=2, sort_keys=True, default=str)
+    """Keep a compact preview and save the complete JSON when it exceeds the budget."""
+    serialized = json.dumps(payload, ensure_ascii=True, indent=2, sort_keys=True, default=str)
     if len(serialized) <= max_chars:
         return payload
-
-    spill_dir = (data_dir or resolve_data_dir()) / "spills"
-    spill_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=spill_dir, prefix=f"{label}-", suffix=".json", delete=False,
-    ) as stream:
-        stream.write(serialized)
-        spill_path = stream.name
-
-    if "next_before_id" in payload and "items" in payload:
-        return _feedback_preview(payload, spill_path, max_chars)
-
-    if "markdown" in payload and "commit_count" in payload:
-        return _changelog_preview(payload, spill_path, max_chars)
-    return _compact_result(payload, spill_path, max_chars)
-
-
-def _changelog_preview(payload: dict, spill_path: str, max_chars: int) -> dict:
-    preview = {key: payload[key] for key in ("status", "commit_count", "since_sha", "head_sha") if key in payload}
-    preview.update(markdown_preview=payload["markdown"][:1000], markdown_truncated=True,
-                   _spilled_full_output=spill_path)
-    # JSON can encode a single character as two escaped UTF-16 code units.
-    while preview["markdown_preview"] and len(json.dumps(preview, indent=2)) > max_chars:
-        preview["markdown_preview"] = preview["markdown_preview"][:len(preview["markdown_preview"]) // 2]
-    return preview
-
-
-def _compact_result(payload: dict, spill_path: str, max_chars: int) -> dict:
-    compact: Dict[str, Any] = {}
-    for key, val in payload.items():
-        if isinstance(val, list) and len(val) > 12:
-            compact[key] = val[:10]
-            compact[f"{key}_truncated"] = len(val) - 10
-        elif isinstance(val, str) and len(val) > 1200:
-            compact[key] = val[:1100] + "... [truncated]"
-        else:
-            compact[key] = val
-    compact["_spilled_full_output"] = spill_path
-    if len(json.dumps(compact, indent=2, default=str)) > max_chars:
-        return _result_summary(payload, spill_path)
-    return compact
+    return compact_result(payload, serialized, data_dir or resolve_data_dir(), max_chars)
 
 
 def atomic_write_text(path: Path, content: str, mode: Optional[int] = None) -> None:

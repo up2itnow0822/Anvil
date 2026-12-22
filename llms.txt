@@ -1,6 +1,6 @@
 # Anvil
 
-> Full-lifecycle engineering plugin (v1.4.0) for Antigravity, Claude Code, Cursor, and Codex covering Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with pure Python 3.9+ stdlib deterministic tools and hooks.
+> Full-lifecycle engineering plugin (v1.5.0) for Antigravity, Claude Code, Cursor, and Codex covering Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with pure Python 3.9+ stdlib deterministic tools and hooks.
 
 ## Install
 - POSIX: `./scripts/install.sh --install --doctor`
@@ -14,11 +14,11 @@
 - [Research Synthesis](docs/research-synthesis.md): Market map, empirical benchmark audit, and anti-bloat invariants.
 
 ## Tools
-- `anvil_map`: PageRank structural repo-map and DOX contract chain.
+- `anvil_map`: Project-ranked source map, focused local imports and DOX contracts, including Lean modules and C headers.
 - `anvil_quality`: Boy-Scout diff-ratcheted complexity, clone, cycle, mock, and DOX drift gate.
 - `anvil_security`: OWASP Web/ASVS/Agentic static scanner, secret detector, and supply-chain audit.
 - `anvil_uat`: Black-box UAT, EARS traceability and evidence revalidation without rewriting the historical log.
 - `anvil_ship`: Six local release gates, source review inventory and optional verified ZIP, SemVer sync, complete changelog ranges and smoke checks on committed Git files. Independent clearance is separate.
 - `anvil_market`: Code-truth README/GTM claim, flag, version, SEO/AEO/GEO, and analytics verifier.
-- `anvil_state`: Adaptive Tiny/Standard/Full sizing, SQLite WAL+FTS5 receipts, handoffs, searchable decisions and feedback pages.
+- `anvil_state`: Adaptive Tiny/Standard/Full sizing, SQLite WAL+FTS5 receipts, handoffs, searchable decisions, feedback pages and complete report retrieval by ID.
 - `anvil_doctor`: Plugin invariant, minimal-PATH, live MCP handshake, and hook contract verifier.

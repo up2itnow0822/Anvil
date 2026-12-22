@@ -6,6 +6,8 @@ import re
 import urllib.parse
 from typing import Any, Dict, List
 
+from .result_pages import RESULT_ID_PATTERN
+
 
 # poll() timeouts are signed 32-bit milliseconds. SQLite LIMIT is a signed integer.
 MAX_TIMEOUT_SECONDS = (2**31 - 1) // 1000
@@ -20,8 +22,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
             "additionalProperties": False,
             "properties": {
                 "cwd": {"type": "string", "description": "Repository or directory path."},
-                "max_files": {"type": "integer", "minimum": 1, "description": "Maximum ranked files to return (default 30)."},
-                "focus": {"type": "string", "description": "Optional path substring filter."},
+                "max_files": {"type": "integer", "minimum": 1, "description": "Maximum ranked files to return after filtering (default 30, CLI --max-files)."},
+                "focus": {"type": "string", "description": "Filter by path substring without changing project ranks or links (CLI --focus)."},
             },
         },
     },
@@ -114,12 +116,12 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     },
     {
         "name": "anvil_state",
-        "description": "Adaptive Tiny/Standard/Full classifier, HEAD-pinned receipts, secret-scrubbed context-relay handoffs, FTS5 docs/solutions memory, and Stage 6/7 feedback queue.",
+        "description": "Adaptive Tiny/Standard/Full classifier, HEAD-pinned receipts, secret-scrubbed context-relay handoffs, FTS5 solutions, feedback queue and full result retrieval.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "action": {"type": "string", "enum": ["classify", "status", "record_receipt", "handoff_save", "handoff_load", "solution_add", "solution_search", "feedback_add", "feedback_list"]},
+                "action": {"type": "string", "enum": ["classify", "status", "record_receipt", "handoff_save", "handoff_load", "solution_add", "solution_search", "feedback_add", "feedback_list", "result_read"]},
                 "cwd": {"type": "string"},
                 "task": {"type": "string"},
                 "files": {"type": "array", "description": "Files to classify. Omit to use Git changes.", "items": {"type": "string"}},
@@ -133,6 +135,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
                 "consume": {"type": "boolean", "description": "Consume a loaded handoff (default true)."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": SQLITE_MAX_INT, "description": "Maximum solution matches (default 8) or feedback items (default 25). Continue a feedback page with --before-id on the CLI or before_id in MCP."},
                 "before_id": {"type": "integer", "minimum": 1, "maximum": SQLITE_MAX_INT, "description": "List matching feedback with IDs below this exclusive cursor."},
+                "result_id": {"type": "string", "pattern": RESULT_ID_PATTERN, "description": "Opaque ID from a compact report. Required for result_read (CLI --result-id)."},
+                "offset": {"type": "integer", "minimum": 0, "description": "Byte offset for result_read (default 0, CLI --offset). Continue with next_offset until null."},
                 "write_markdown": {"type": "boolean", "description": "Save a solution to Markdown as well as SQLite (default true)."},
                 "title": {"type": "string"},
                 "tags": {"type": "array", "items": {"type": "string"}},
@@ -197,8 +201,11 @@ def _check_field(key: str, value: Any, field: dict) -> None:
             raise ValueError(f"{key} must not be empty")
         for item in value:
             _check_field(key + " item", item, field["items"])
-    if kind == "string" and "\x00" in value:
-        raise ValueError(f"{key} contains a null character")
+    if kind == "string":
+        if "\x00" in value:
+            raise ValueError(f"{key} contains a null character")
+        if "pattern" in field and not re.fullmatch(field["pattern"], value):
+            raise ValueError(f"{key} must match {field['pattern']}")
 
 
 def _check_http(inputs: dict) -> None:
@@ -225,6 +232,13 @@ def _normalize(key: str, value: Any, field: dict) -> Any:
     return value
 
 
+def _check_action_inputs(name: str, inputs: dict) -> None:
+    if name == "anvil_uat":
+        _check_http(inputs)
+    elif name == "anvil_state" and inputs["action"] == "result_read" and "result_id" not in inputs:
+        raise ValueError("Missing required argument: result_id")
+
+
 def validate_inputs(name: str, arguments: Any) -> Dict[str, Any]:
     """Validate the schema subset used here before invoking any engine."""
     if not isinstance(arguments, dict):
@@ -243,8 +257,7 @@ def validate_inputs(name: str, arguments: Any) -> Dict[str, Any]:
             raise ValueError(f"Unknown argument for {name}: {key}")
         inputs[key] = _normalize(key, value, fields[key])
         _check_field(key, inputs[key], fields[key])
-    if name == "anvil_uat":
-        _check_http(inputs)
+    _check_action_inputs(name, inputs)
     try:
         json.dumps(inputs, allow_nan=False, ensure_ascii=False).encode("utf-8")
     except (ValueError, RecursionError) as exc:

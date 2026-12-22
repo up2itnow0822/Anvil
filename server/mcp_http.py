@@ -7,11 +7,13 @@ import json
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import VERSION
 from .common import resolve_data_dir
+from .mcp_protocol import MODERN_PROTOCOL, SUPPORTED_PROTOCOLS, read_http_version, unsupported_version
 from .mcp_server import _handle_request
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -24,27 +26,46 @@ class _AnvilHTTPServer(ThreadingHTTPServer):
         self.data_dir = data_dir
         self.auth_token = auth_token
         super().__init__(addr, _MCPRequestHandler)
+        bound_host, port = self.server_address[:2]
+        bound_address = ip_address(bound_host)
+        hosts = set() if bound_address.is_unspecified else {addr[0], bound_host}
+        if bound_host == "127.0.0.1":
+            hosts.add("localhost")
+        suffix = f":{port}" if port != 80 else ""
+        self.allowed_origins = {f"http://{host.lower()}{suffix}" for host in hosts}
 
 
 class _MCPRequestHandler(BaseHTTPRequestHandler):
+    server: _AnvilHTTPServer
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write(f"[anvil-mcp-http] {self.address_string()} - {format % args}\n")
 
-    def _send_json(self, code: int, payload: Optional[Dict[str, Any]], close: bool = False) -> None:
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        origins = self.headers.get_all("Origin", [])
+        if origins and (len(origins) != 1 or origins[0].strip(" \t").lower() not in self.server.allowed_origins):
+            self._send_json(403, {"error": "Forbidden Origin"})
+            return False
+        return True
+
+    def _send_json(self, code: int, payload: Optional[Dict[str, Any]], *, allow: Optional[str] = None) -> None:
         body = b"" if payload is None else json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
-        if close or code >= 400:
+        if code >= 400:
             self.close_connection = True
         self.send_response(code)
         if body:
             self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if allow is not None:
+            self.send_header("Allow", allow)
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
-        if body:
+        if body and self.command != "HEAD":
             self.wfile.write(body)
 
     def _authorized(self) -> bool:
@@ -71,38 +92,48 @@ class _MCPRequestHandler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return 400, None
 
+    def _mcp_endpoint(self) -> bool:
+        if self.path.split("?", 1)[0] != "/mcp":
+            self._send_json(404, {"error": "Not found"})
+            return False
+        if not self._authorized():
+            self._send_json(401, {"error": "Unauthorized"})
+            return False
+        return True
+
+    def _handle_stream_method(self, method: str) -> None:
+        if not self._mcp_endpoint():
+            return
+        version, error = read_http_version(self.headers)
+        if error is not None:
+            self._send_json(400, error)
+        elif version is not None and version not in SUPPORTED_PROTOCOLS:
+            self._send_json(400, unsupported_version(None, version))
+        elif method == "DELETE" and version != MODERN_PROTOCOL:
+            self._send_json(204, None)
+        else:
+            allow = "POST" if version == MODERN_PROTOCOL else "POST, DELETE"
+            self._send_json(405, None, allow=allow)
+
     def do_GET(self) -> None:  # noqa: N802
         if self.path.split("?", 1)[0] == "/healthz":
             self._send_json(200, {"status": "ok", "server": "anvil-core", "version": VERSION, "transport": "streamable-http"})
             return
-        self._send_json(404, {"error": "Not found"})
+        self._handle_stream_method("GET")
 
     def do_DELETE(self) -> None:  # noqa: N802
-        if self.path.split("?", 1)[0] != "/mcp":
-            self._send_json(404, {"error": "Not found"})
-            return
-        if not self._authorized():
-            self._send_json(401, {"error": "Unauthorized"})
-            return
-        self._send_json(204, None)
+        self._handle_stream_method("DELETE")
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path.split("?", 1)[0] != "/mcp":
-            self._send_json(404, {"error": "Not found"})
-            return
-        if not self._authorized():
-            self._send_json(401, {"error": "Unauthorized"})
+        if not self._mcp_endpoint():
             return
         code, req = self._read_json_body()
         if code != 200 or not isinstance(req, dict):
             err_code = -32700 if code == 400 else -32600
             self._send_json(code if code != 200 else 400, {"jsonrpc": "2.0", "id": None, "error": {"code": err_code, "message": "Invalid JSON-RPC request"}})
             return
-        resp = _handle_request(req, getattr(self.server, "data_dir"))
-        if resp is None:
-            self._send_json(202, None)
-            return
-        self._send_json(200, resp)
+        status, resp = _handle_request(req, self.server.data_dir, self.headers)
+        self._send_json(status, resp)
 
 
 def create_http_server(

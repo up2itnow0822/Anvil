@@ -138,6 +138,19 @@ jobs:
             /usr/bin/env -i HOME="$RUNNER_TEMP/home" PATH="$tools/node_modules/.bin:$tools/python/bin:$PATH" \
             ANVIL_BIN="$RUNNER_TEMP/plugin/bin/anvil" TMPDIR="$RUNNER_TEMP" \
             /usr/bin/python3 -W error::ResourceWarning tests/quality_tools.py -v
+      - name: Exercise the packaged MCP server with the official client
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/analyzers"
+          cp tests/analyzers/mcp-client.mjs "$tools/"
+          # Enable only loopback in a fresh namespace. Drop privileges before loading test code.
+          sudo -n /usr/bin/unshare --net -- /bin/sh -ec '
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin
+            ip link set lo up
+            exec /usr/bin/setpriv "$@"
+          ' sh --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs -- \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" \
+            ANVIL_BIN="$RUNNER_TEMP/plugin/bin/anvil" "$(command -v node)" "$tools/mcp-client.mjs"
 
   build:
     name: build

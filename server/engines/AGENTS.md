@@ -26,6 +26,8 @@ Engines own the assessment and its supporting evidence. The parent owns dispatch
 - Require an exercised test for automatic Python smoke. Honor explicit commands’ own exit codes. On POSIX isolate the smoke process group and stop it on timeout.
 - Market checks compare whole documented options with tokens in source files. A missing literal help option is advisory because CLI frameworks can supply it. Never execute a project to discover its options.
 - `changelog.py` resolves both revisions before reading the complete range. Reject unresolved, ambiguous and incomplete Git history. Only the transport can abbreviate release notes.
+- `repo_map.py` ranks files and counts dependents across the source inventory. `total_source_files` counts paths matching `focus` before the row limit. `project_source_files` counts the full inventory. Use POSIX relative paths for map rows and links. Prune `.lake` during the map walk.
+- `map_sources.py` links indexed files using Lean module paths, quoted C includes, Python package paths and literal ECMAScript relative imports. Prefer explicit Python package bindings over same-named modules. Follow TypeScript extension substitution for implementation and declaration files. For extensionless JavaScript paths, check local JS files and directory indexes before source fallbacks. Skip unresolved and external references. Never run project code or build tools to build a map.
 
 ## Work Guidance
 Use a passing control alongside each regression that rejects a release or a check.

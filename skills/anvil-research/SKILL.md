@@ -15,6 +15,7 @@ Use this skill before committing to architecture on `Standard` or `Full` work. S
    - Call `anvil_state(action="solution_search", query="<domain keywords>")` and `anvil_state(action="feedback_list")` so past fixes and open Stage 6/7 feedback inform Stage 1.
 2. **Map existing codebase (if brownfield):**
    - Call `anvil_map` to read the ranked structural repo-map, import hubs, and active DOX `AGENTS.md` chain.
+   - Set `focus` to a path substring to inspect selected files while retaining their project-wide ranks and links. Compare `total_source_files` (matches) with `project_source_files` (all mapped files). Check source before treating a static import hint as a build dependency.
 3. **Market & prior-art scan (for `Full` or new capability):**
    - Delegate parallel read-only lookups to `anvil-scout` when surveying external competitors, libraries, or current APIs.
    - Answer three concrete questions:
