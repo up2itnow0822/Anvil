@@ -4,14 +4,15 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from .change_scope import ChangeScope, measure_scope
 from .common import (
     cap_payload,
-    git_dirty_files,
     git_head_sha,
     resolve_data_dir,
     resolve_repo_root,
@@ -282,20 +283,17 @@ class StateDB:
         return {"open_feedback_count": total, "open_feedback": [dict(row) for row in rows]}
 
 
-def _ceremony_spec(track: str) -> tuple[str, List[str], List[str]]:
+def _ceremony_spec(track: str) -> tuple[List[str], List[str]]:
     specs = {
         "Full": (
-            "Broad product/release scope or large surface area (>=8 files or >=300 LOC)",
             ["research", "plan", "build", "review", "uat", "ship", "market", "maintain"],
             ["GOAL.md", "SPEC.md", "uat/UAT-LOG.md", ".agents/product-marketing.md", "docs/solutions/"],
         ),
         "Standard": (
-            "Multi-file feature/refactor scope (>2 files or >50 LOC)",
             ["plan", "build", "review", "uat", "ship"],
             ["GOAL.md or concise plan", "HEAD-pinned quality+security receipt"],
         ),
         "Tiny": (
-            "Small bounded change (<=2 files and <=50 LOC); skip ceremony overhead",
             ["build", "verify"],
             ["None (guardrails + fresh verification only)"],
         ),
@@ -303,14 +301,34 @@ def _ceremony_spec(track: str) -> tuple[str, List[str], List[str]]:
     return specs[track]
 
 
-def _pick_track(desc: str, n_files: int, loc: int) -> str:
-    full_kw = ("new product", "from scratch", "greenfield", "major release", "launch", "go-to-market", "gtm", "full lifecycle", "v1.0", "migration", "security architecture", "plugin")
-    if n_files >= 8 or loc >= 300 or any(k in desc for k in full_kw):
-        return "Full"
-    std_kw = ("feature", "refactor", "endpoint", "api", "schema", "auth", "database", "workflow", "integration", "upgrade")
-    if n_files >= 3 or loc > 50 or any(k in desc for k in std_kw):
-        return "Standard"
-    return "Tiny"
+_FULL_TASK = re.compile(
+    r"\b(?:new\s+products?|from\s+scratch|greenfield|major\s+releases?|launch(?:es|ed|ing)?|"
+    r"go-to-market|gtm|full\s+lifecycle|v1\.0(?:\.0)?(?!\.\d)|migrations?|security\s+architecture|plugins?)\b", re.I,
+)
+_STANDARD_TASK = re.compile(
+    r"\b(?:features?|refactor(?:s|ed|ing)?|endpoints?|apis?|schemas?|"
+    r"oauth2?|auth[nz]|(?:un)?auth(?:entication|enticat(?:e[ds]?|ing|ors?)|ori[sz](?:ations?|e[ds]?|ing))?|"
+    r"databases?|workflows?|"
+    r"integrations?|upgrad(?:e|es|ed|ing))\b", re.I,
+)
+
+
+def _pick_track(desc: str, scope: ChangeScope) -> tuple[str, str]:
+    for track, min_files, min_lines, terms in (
+        ("Full", 8, 300, _FULL_TASK), ("Standard", 3, 51, _STANDARD_TASK),
+    ):
+        if scope.files >= min_files:
+            return track, f"{scope.files} files meet the {track} threshold of {min_files}."
+        if scope.lines is not None and scope.lines >= min_lines:
+            return track, f"{scope.lines} lines meet the {track} threshold of {min_lines}."
+        match = terms.search(desc)
+        if match:
+            return track, f"Task mentions {match[0]!r}."
+    if scope.lines is None:
+        return "Tiny", "Up to 2 listed files with no broader task terms."
+    if not scope.complete:
+        return "Standard", "An incomplete estimate needs a review."
+    return "Tiny", "Up to 2 files and 50 lines with no broader task terms."
 
 
 def classify_ceremony(
@@ -320,11 +338,17 @@ def classify_ceremony(
     repo_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Invariant I-3: Adaptive 3-Track Sizing (Tiny / Standard / Full)."""
-    files = touched_files if touched_files is not None else (git_dirty_files(repo_root) if repo_root else [])
-    loc = estimated_loc or 0
-    track = _pick_track((task_description or "").lower(), len(files), loc)
-    reason, stages, arts = _ceremony_spec(track)
-    return {"track": track, "reasons": [reason], "required_stages": stages, "recommended_artifacts": arts, "touched_file_count": len(files), "estimated_loc": loc}
+    scope = measure_scope(repo_root, touched_files, estimated_loc)
+    track, reason = _pick_track(task_description or "", scope)
+    stages, arts = _ceremony_spec(track)
+    reasons = [reason, scope.basis]
+    if not scope.complete and scope.lines is not None:
+        reasons.append("Counts may be partial. Supply files and estimated_loc to set the planned scope.")
+    return {
+        "track": track, "reasons": reasons, "required_stages": stages, "recommended_artifacts": arts,
+        "touched_file_count": scope.files, "estimated_loc": scope.lines if scope.lines is not None else 0,
+        "estimate_complete": scope.complete,
+    }
 
 
 ENGINE_STAGES = frozenset({"quality", "security", "uat", "ship", "market"})

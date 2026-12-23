@@ -1,0 +1,3 @@
+# A POSIX interpreter treats CR as part of a script's shebang.
+/bin/anvil text eol=lf
+/scripts/*.sh text eol=lf

@@ -423,7 +423,10 @@ with ledger_lock(Path.cwd()):
         with subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, cwd=self.repo, env=self.env) as child:
             try:
-                self.assertEqual(child.stdout.readline().strip(), "ready")
+                stdout = child.stdout
+                if stdout is None:
+                    self.fail("Expected a stdout pipe from the ledger worker")
+                self.assertEqual(stdout.readline().strip(), "ready")
                 result = self.cli("record_fix", "--check-id", "install", "--description", "updated",
                                   profile=1, expected=1)
                 self.assertIn("busy", result["error"].lower())

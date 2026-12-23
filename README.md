@@ -2,7 +2,7 @@
 
 **Full-lifecycle engineering plugin for Antigravity, Claude Code, Cursor, and Codex.**
 
-Version `1.7.0`
+Version `1.8.0`
 
 Anvil unifies all 7 product engineering stages—**Research → Plan → Build → Review & UAT → Ship → Market → Maintain**—behind a zero-dependency Python 3.9+ stdlib MCP/CLI toolbelt, fast deterministic lifecycle hooks, and strict anti-bloat invariants.
 
@@ -21,6 +21,8 @@ Upgrade in place. With `--doctor`, the POSIX installer checks retained SQLite st
 ```
 
 The default install links the CLI at `~/.local/bin/anvil` when that name is free. If you already have another tool there, the installer preserves it and prints the path to Anvil's own launcher.
+
+Full installs and upgrades leave release outputs in the checkout’s `dist/` directory and optional test dependencies in `tests/analyzers/node_modules/`. Neither directory is needed to run Anvil.
 
 Check version status or uninstall cleanly:
 
@@ -61,7 +63,7 @@ The [CI workflow](.github/workflows/ci.yml) runs three installation checks and a
 | Native Windows with PowerShell 7 | `python tests/windows_install.py -v` | Installs all three targets in paths with spaces, exercises the installed MCP and hook commands, runs doctor and checks upgrade and uninstall. A broken upgrade must preserve the working installation. |
 | Claude Code on Linux or macOS | `python3 tests/claude_install.py -v` | Registers the checkout and extracted ZIP in separate profiles. Validates both caches, runs the installed CLI and declared MCP command, then removes each plugin and marketplace. |
 | Codex on Linux or macOS | `python3 tests/codex_install.py -v` | Installs the extracted ZIP through its bundled marketplace. Codex must report 11 enabled skills from its cache and all eight tools from the running MCP server before uninstall. |
-| Packaged quality tools on Linux or macOS | `ANVIL_BIN=/absolute/path/to/bin/anvil python3 tests/quality_tools.py -v` | Checks the CLI with Node, Ruff, Biome, ESLint, TypeScript and Pyright on PATH. CI uses the extracted Codex ZIP and locks in `tests/analyzers/`. |
+| Packaged quality tools on Linux or macOS | `ANVIL_BIN=/absolute/path/to/bin/anvil python3 tests/quality_tools.py -v` | Exercises the CLI with Node, Ruff, Biome, ESLint, TypeScript and Pyright on PATH. CI uses the extracted Codex ZIP and locks in `tests/analyzers/`. It also checks the Git checkout with all four applicable analyzers and verifies Python 3.9 compatibility. |
 | Official MCP client on Linux or macOS | `ANVIL_BIN=/absolute/path/to/bin/anvil node tests/analyzers/mcp-client.mjs` | Run after installing the test dependencies with `npm ci --prefix tests/analyzers --ignore-scripts`. The client retrieves a complete map over stdio and loopback HTTP in five negotiation modes. CI installs dependencies outside the checkout and disables external networking for the test. |
 
 Set `CLAUDE_BIN` or `CODEX_BIN` to the absolute path of the matching executable if it is outside PATH. Windows coverage exercises the adapter commands directly. Desktop application registration for Antigravity and Cursor remains a separate check.
@@ -105,6 +107,24 @@ Pass list items as separate arguments and JSON objects as a single quoted argume
 ```
 
 Captures default to 30 seconds for commands and 15 seconds for HTTP. Clean-room smoke tests default to 45 seconds. Keep secrets out of command arguments and stored evidence. Manual receipts are for stages such as `plan` and `research`. The `quality`, `security`, `uat`, `ship` and `market` engines issue their own receipts.
+
+### Choose a review track
+
+Run `./bin/anvil state classify --task "Revise the installation guide"` to measure local Git changes. Anvil counts individual untracked files, skips ignored additions and counts a rename once. If you move a file twice and reuse its original or intermediate name, the replacement counts separately. When two moves cross, Anvil uses Git's rename records and exact file matches to avoid counting an intermediate name twice.
+
+Anvil compares staged and working-tree changes with the same baseline, counting additions plus deletions. It uses the larger total so partial staging does not count the same edit twice. Staging everything can change the count if Git loses the intermediate moves. If a file moves into an occupied name and changes there, Git can report a deletion and an edit. Supply an explicit file list when the move is no longer visible and the contents differ.
+
+| Track | File or line threshold |
+| --- | --- |
+| Tiny | At most 2 files and 50 lines |
+| Standard | At least 3 files or 51 lines |
+| Full | At least 8 files or 300 lines |
+
+The highest applicable track wins. Task terms can raise it, for example “API” to Standard or “migration” to Full. Check `reasons` for the deciding factor.
+
+For a plan, pass `--files` and `--estimated-loc`. Anvil counts the listed paths without opening them. If you give only a list, sizing uses the file count and task terms. The returned zero is a placeholder and `estimate_complete` is false. An explicit `--estimated-loc 0` counts as an estimate.
+
+Anvil uses a temporary Git index to recognize moves made in an editor without staging your changes. It includes up to 1,024 new files totaling at most 8 MiB. When a regular file replaces a symbolic link or vice versa, Anvil counts the regular file’s changed lines and excludes the link target. Binary files, links, conflicts, replacements after staged deletions, large rename sets and time limits can leave a measurement incomplete. An incomplete Git scan selects at least Standard. Check `reasons` and supply both inputs if needed.
 
 ### Find the files behind a change
 
@@ -206,6 +226,10 @@ Run `./bin/anvil doctor` from a checkout or the unpacked bundle, or call `anvil_
 On macOS and Linux, extract archives with a tool that preserves Unix permissions, such as `unzip`. Python's `ZipFile.extractall` drops the executable bits needed by the CLI and hook launchers.
 
 To build the packages, run `python3 scripts/build-dist.py` in a checkout. Verify the downloads with `(cd dist && shasum -a 256 -c SHA256SUMS.txt)`. Follow `dist/UPLOAD-GUIDE.md` for the setup and removal commands. Keep the extracted folder in place while its marketplace is registered.
+
+The builder runs each edition’s doctor in a disposable profile and checks the shell launchers for Unix line endings. It stages all seven files, replaces the checksums last and restores prior files on replacement errors. Wait for the build to finish before reading the set. The seven replacements are separate filesystem operations.
+
+If the builder reports a busy or interrupted release, first confirm that no other build is writing to that directory. Preserve `dist/.anvil-publish/` and its `previous/` backups. Build into a fresh directory with `python3 scripts/build-dist.py --out-dir dist/recovery` and verify its checksums before using it.
 
 | Reported distribution | Runtime checks |
 | --- | --- |

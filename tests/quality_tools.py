@@ -69,6 +69,35 @@ class QualityToolsTest(unittest.TestCase):
     def quality(self) -> dict:
         return self.cli("quality", "--scope", "full")
 
+    def test_locked_analyzers_with_repository_eslint_config(self) -> None:
+        """REQ-029: The locked analyzers run together with Anvil's ESLint rules."""
+        expected_files = {"ruff": 1, "pyright": 1, "biome": 2, "eslint": 2}
+        for tool in expected_files:
+            self.use(tool)
+        config = Path(__file__).resolve().parents[1] / "eslint.config.mjs"
+        shutil.copyfile(config, self.repo / config.name)
+        self.write("invoice.py", "def total(price: int, quantity: int) -> int:\n    return price * quantity\n")
+        self.write("invoice.mjs", 'console.log("Invoice total", 12);\n')
+        self.commit(config.name, "invoice.py", "invoice.mjs")
+
+        result = self.quality()
+        self.assertEqual((result["scope"], result["status"]), ("full", "pass"), result)
+        self.assertEqual(result["findings"], [])
+        self.assertCountEqual(result["tier1_tools_merged"], expected_files.keys())
+        for tool, count in expected_files.items():
+            with self.subTest(tool=tool):
+                run = result["tier1_runs"][tool]
+                self.assertEqual(run["status"], "complete", run)
+                self.assertEqual(run["submitted_files"], count, run)
+                self.assertGreater(run["completed_batches"], 0, run)
+
+        source = 'consol.log("Invoice total", 12);\n'
+        self.write("invoice.mjs", source)
+        result = self.quality()
+        self.assertEqual(result["status"], "fail", result)
+        self.assertIn(("invoice.mjs", "eslint:no-undef"), [(i["file"], i["rule"]) for i in result["findings"]])
+        self.assertEqual((self.repo / "invoice.mjs").read_bytes(), source.encode("utf-8"))
+
     def test_ruff_late_file_and_fix_settings(self) -> None:
         self.use("ruff")
         for index in range(64):

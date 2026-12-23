@@ -19,6 +19,9 @@
 13. **Connected clients:** Keep complete results available through the same eight tools, including from a remote client with no host filesystem. Preserve handshake-based MCP alongside per-request discovery. Limit saved report reads to the selected Anvil data directory. Run the pinned official client against the packaged server on stdio and isolated loopback in the required packaged tools job.
 14. **Concurrent use:** Keep action requirements consistent across discovery, help and dispatch. Preserve every acknowledged UAT write across profiles sharing a checkout. Run the acceptance history tests on native Windows as well as POSIX. A consuming handoff read may claim a note only once.
 15. **Published claims:** Describe the limits of static checks in the CLI, MCP and runbooks. Keep evidence for installations, command behavior, event delivery and benchmarks separate. Each archive must include directions for that edition. Exercise Claude Code and Codex against the marketplaces shipped in their archives.
+16. **Planning:** Classify actual Git changes separately from explicit plans. Explain what selected the track and whether line estimates are complete. Keep Git measurement off the hook path.
+17. **Release contents:** Run each staged edition’s native diagnostics before publication. Preserve POSIX launcher line endings and executable bits across checkout platforms. Recover previous outputs on replacement errors. Keep the build independent of the checkout's parent name and omit generated releases and local analyzer dependencies from full installs.
+18. **Self-checks:** Run the packaged CLI on a clean checkout offline. Require a matching revision and complete, nonempty Ruff, Pyright, Biome and ESLint runs with no findings or working-tree changes. Use the repository ESLint rules for the example client. Check the Python 3.9 target separately.
 
 ## Layout
 - `.antigravity-plugin/`, `.claude-plugin/`, `.cursor-plugin/` — platform manifests

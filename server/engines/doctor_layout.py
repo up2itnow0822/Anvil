@@ -88,7 +88,7 @@ def _required(root: Path, files: list[str], issues: list[str]) -> None:
             issues.append(f"{name} is not executable (chmod 0755 required)")
 
 
-def _launchers(edition: str) -> list[str]:
+def _launchers(edition: str, *, release: bool) -> list[str]:
     files = ["bin/anvil", "scripts/_find_python.sh", "scripts/run-cli.sh"]
     if edition != CHATGPT:
         files.extend(["scripts/run-mcp.sh", "scripts/run-mcp-http.sh"])
@@ -96,7 +96,7 @@ def _launchers(edition: str) -> list[str]:
         files.append("scripts/run-hook.sh")
     if edition == FULL:
         files.extend(["scripts/install.sh", "scripts/verify_doctor.py"])
-    if os.name == "nt" and edition in (FULL, CLAUDE, CODEX):
+    if (release or os.name == "nt") and edition in (FULL, CLAUDE, CODEX):
         files.extend(["scripts/run-python.cmd", "scripts/run-cli.cmd", "scripts/run-mcp.cmd"])
         if edition != CODEX:
             files.append("scripts/run-hook.cmd")
@@ -288,9 +288,10 @@ def _check_openai(root: Path, edition: str, issues: list[str]) -> None:
             issues.append("mcp.json: invalid Anvil stdio launcher")
 
 
-def check_layout(root: Path, edition: str) -> dict[str, Any]:
+def check_layout(root: Path, edition: str, *, release: bool = False) -> dict[str, Any]:
+    """Check the selected layout and include cross-platform launchers for release builds."""
     issues: list[str] = []
-    _required(root, _launchers(edition) + ["server/cli.py", "server/mcp_server.py"], issues)
+    _required(root, _launchers(edition, release=release) + ["server/cli.py", "server/mcp_server.py"], issues)
     if edition != DESKTOP:
         _rules_and_skills(root, issues)
     if edition in (FULL, CLAUDE):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 import time
 
 
@@ -82,10 +83,11 @@ CREATE INDEX IF NOT EXISTS idx_feedback_page ON feedback_queue (repo_root, statu
 
 
 def _is_contention(exc: sqlite3.OperationalError) -> bool:
-    code = getattr(exc, "sqlite_errorcode", None)
-    if code is not None:
-        return code & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
-    # Python 3.9 does not expose sqlite_errorcode.
+    if sys.version_info >= (3, 11):
+        code = getattr(exc, "sqlite_errorcode", None)
+        if code is not None:
+            return code & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    # Older Python releases do not expose sqlite_errorcode.
     return str(exc) in ("database is locked", "database table is locked", "database schema is locked")
 
 

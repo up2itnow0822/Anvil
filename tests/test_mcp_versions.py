@@ -33,7 +33,7 @@ def modern(method: str, req_id: int = 1, **params: object) -> dict:
     return request(method, req_id, _meta={VERSION_KEY: CURRENT, CAPABILITIES_KEY: {}}, **params)
 
 
-def mirrored(body: dict) -> dict:
+def mirrored(body: dict) -> dict[str, str]:
     version = body["params"]["_meta"].get(VERSION_KEY, CURRENT)
     headers = {"MCP-Protocol-Version": version, "Mcp-Method": body["method"]}
     if body["method"] == "tools/call" and isinstance(body["params"].get("name"), str):
@@ -73,8 +73,8 @@ class TestMCPVersions(unittest.TestCase):
 
     def http(
         self, body: dict | None = None, *, verb: str = "POST", endpoint: str = "/mcp",
-        headers: dict | None = None, auth: bool = True,
-    ) -> tuple[int, dict, dict | None]:
+        headers: dict[str, str] | None = None, auth: bool = True,
+    ) -> tuple[int, dict[str, str], dict | None]:
         fields = {
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
@@ -85,7 +85,16 @@ class TestMCPVersions(unittest.TestCase):
         self.conn.request(verb, endpoint, body=None if body is None else json.dumps(body), headers=fields)
         response = self.conn.getresponse()
         raw = response.read()
-        return response.status, dict(response.getheaders()), json.loads(raw) if raw else None
+        frame = json.loads(raw) if raw else None
+        if raw and not isinstance(frame, dict):
+            self.fail(f"Expected a JSON object in the HTTP {response.status} response")
+        return response.status, dict(response.getheaders()), frame
+
+    def rpc(self, body: dict, *, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], dict]:
+        code, fields, frame = self.http(body, headers=headers)
+        if frame is None:
+            self.fail(f"Expected a JSON-RPC frame in the HTTP {code} response")
+        return code, fields, frame
 
     def assert_complete(self, frame: dict) -> dict:
         result = frame["result"]
@@ -105,12 +114,12 @@ class TestMCPVersions(unittest.TestCase):
         self.assertEqual((code, headers["Allow"]), (405, "POST"))
         for proposal in (*LEGACY, CURRENT):
             init = request("initialize", protocolVersion=proposal)
-            code, headers, frame = self.http(init)
+            code, headers, frame = self.rpc(init)
             self.assertEqual(code, 200)
             expected = proposal if proposal in LEGACY else "2025-06-18"
             self.assertEqual(frame["result"]["protocolVersion"], expected)
             self.assertNotIn("Mcp-Session-Id", headers)
-        code, _, frame = self.http(request("tools/list"), headers={"MCP-Protocol-Version": LEGACY[0]})
+        code, _, frame = self.rpc(request("tools/list"), headers={"MCP-Protocol-Version": LEGACY[0]})
         self.assertEqual(code, 200)
         self.assertEqual(len(frame["result"]["tools"]), 8)
         self.assertNotIn("resultType", frame["result"])
@@ -142,17 +151,17 @@ class TestMCPVersions(unittest.TestCase):
     def test_http_direct_tool_and_interleaved_legacy(self) -> None:
         body = modern("tools/call", name="anvil_state", arguments={"action": "status", "cwd": str(self.project)})
         modern_headers = {key.lower(): value for key, value in mirrored(body).items()}
-        code, fields, frame = self.http(body, headers=modern_headers)
+        code, fields, frame = self.rpc(body, headers=modern_headers)
         self.assertEqual(code, 200)
         self.assertEqual(fields["Content-Type"], "application/json")
         self.assertEqual(self.assert_complete(frame)["structuredContent"]["repo_root"], str(self.project.resolve()))
         initialization = request("initialize", 2, protocolVersion=LEGACY[0])
-        self.assertEqual(self.http(initialization)[2]["result"]["protocolVersion"], LEGACY[0])
+        self.assertEqual(self.rpc(initialization)[2]["result"]["protocolVersion"], LEGACY[0])
         discover = modern("server/discover", 3)
-        code, _, frame = self.http(discover, headers=mirrored(discover))
+        code, _, frame = self.rpc(discover, headers=mirrored(discover))
         self.assertEqual(code, 200)
         self.assertEqual(self.assert_complete(frame)["supportedVersions"], [CURRENT, *LEGACY])
-        self.assertEqual(self.http(request("ping", 4))[2]["result"], {})
+        self.assertEqual(self.rpc(request("ping", 4))[2]["result"], {})
         self.assertEqual(self.http(body, headers=modern_headers, auth=False)[0], 401)
 
     def test_invalid_metadata_and_mirrored_headers_have_no_side_effects(self) -> None:
@@ -175,30 +184,32 @@ class TestMCPVersions(unittest.TestCase):
                     headers.pop(header)
                 else:
                     headers[header] = value
-                code, _, frame = self.http(body, headers=headers)
+                code, _, frame = self.rpc(body, headers=headers)
                 self.assertEqual((code, frame["id"], frame["error"]["code"]), (400, 1, expected))
         for meta in ({VERSION_KEY: CURRENT}, {VERSION_KEY: CURRENT, CAPABILITIES_KEY: []},
                      {CAPABILITIES_KEY: {}}, {VERSION_KEY: CURRENT, CAPABILITIES_KEY: {}, CLIENT_KEY: {"name": "client"}}):
             with self.subTest(meta=meta):
                 body = write_request()
                 body["params"]["_meta"] = meta
-                code, _, frame = self.http(body, headers=mirrored(body))
+                code, _, frame = self.rpc(body, headers=mirrored(body))
                 self.assertEqual((code, frame["error"]["code"]), (400, -32602))
                 self.assertEqual(self.stdio(body)[0]["error"]["code"], -32602)
         unversioned = write_request()
         standard_fields = mirrored(unversioned)
         del standard_fields["MCP-Protocol-Version"]
         del unversioned["params"]["_meta"]
-        code, _, frame = self.http(unversioned, headers=standard_fields)
+        code, _, frame = self.rpc(unversioned, headers=standard_fields)
         self.assertEqual((code, frame["error"]["code"]), (400, -32602))
-        code, _, frame = self.http(unversioned, headers={"MCP-Protocol-Version": "1900-01-01"})
-        self.assertEqual((code, frame["error"]["code"]), (400, -32022))
+        for unsupported in ("1900-01-01", ""):
+            code, _, frame = self.rpc(unversioned, headers={"MCP-Protocol-Version": unsupported})
+            self.assertEqual((code, frame["error"]["code"]), (400, -32022))
+            self.assertEqual(frame["error"]["data"]["requested"], unsupported)
         self.assertEqual(list(self.data.iterdir()), [])
         body = write_request()
         headers = mirrored(body)
         encoded = base64.b64encode(b"anvil_state").decode("ascii")
         headers["Mcp-Name"] = f"=?base64?{encoded}?="
-        self.assertFalse(self.http(body, headers=headers)[2]["result"]["isError"])
+        self.assertFalse(self.rpc(body, headers=headers)[2]["result"]["isError"])
         self.assertTrue(list(self.data.iterdir()))
 
     def test_modern_protocol_and_tool_error_shapes(self) -> None:
@@ -215,7 +226,7 @@ class TestMCPVersions(unittest.TestCase):
             headers = mirrored(body)
             if body is unknown:
                 headers["Mcp-Name"] = body["params"]["uri"]
-            code, _, frame = self.http(body, headers=headers)
+            code, _, frame = self.rpc(body, headers=headers)
             self.assertEqual(code, expected_status, frame)
             self.assertEqual(frame, frame_stdio)
         self.assertEqual([frame["error"]["code"] for frame in stdio[:4]], [-32601, -32022, -32602, -32602])
@@ -223,9 +234,20 @@ class TestMCPVersions(unittest.TestCase):
         self.assertTrue(self.assert_complete(stdio[4])["isError"])
         self.assertEqual(list(self.data.iterdir()), [])
 
+    def test_invalid_envelopes_return_the_same_error_on_both_transports(self) -> None:
+        legacy = request("tools/list")
+        invalid = (dict(legacy, method=None), dict(legacy, id=True), dict(legacy, jsonrpc="1.0"))
+        expected = {"jsonrpc": "2.0", "error": {"code": -32600, "message": "Invalid Request"}}
+        self.assertEqual(self.stdio(*invalid, legacy), [expected] * len(invalid) + [self.rpc(legacy)[2]])
+        for body in invalid:
+            with self.subTest(body=body):
+                code, _, frame = self.rpc(body)
+                self.assertEqual((code, frame), (400, expected))
+
     def test_origin_validation_and_notification_silence(self) -> None:
         notify = {"jsonrpc": "2.0", "method": "notifications/initialized"}
         self.assertEqual(self.http(notify)[::2], (202, None))
+        self.assertEqual(self.http(notify, headers={"MCP-Protocol-Version": ""})[::2], (400, None))
         cancelled = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}}
         self.assertEqual(len(self.stdio(notify, cancelled, modern("tools/list"))), 1)
         same_origin = f"http://localhost:{self.port}"

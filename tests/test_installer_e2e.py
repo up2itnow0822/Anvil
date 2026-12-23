@@ -1,4 +1,4 @@
-"""POSIX installer lifecycle in an isolated HOME (REQ-001, REQ-005)."""
+"""POSIX installer lifecycle in an isolated HOME (REQ-001, REQ-005, REQ-030)."""
 from __future__ import annotations
 
 import json
@@ -45,7 +45,7 @@ class TestInstallerE2E(unittest.TestCase):
     def _copy_source(self, name: str) -> Path:
         return shutil.copytree(
             REPO_ROOT, self.root / name,
-            ignore=shutil.ignore_patterns(".git", "__pycache__", "dist", "evidence"),
+            ignore=shutil.ignore_patterns(".git", "__pycache__", "dist", "evidence", "node_modules"),
         )
 
     def test_install_check_upgrade_doctor_uninstall_cycle(self) -> None:
@@ -82,6 +82,38 @@ class TestInstallerE2E(unittest.TestCase):
         self.assertTrue(marker.is_file())
         self.assertEqual(self._install("--uninstall", "--purge-data").returncode, 0)
         self.assertFalse(self.data_dir.exists())
+
+    def test_install_and_upgrade_exclude_only_rooted_generated_outputs(self) -> None:
+        source = self._copy_source("source with generated outputs")
+        build = subprocess.run(
+            [sys.executable, "-B", str(source / "scripts/build-dist.py")], cwd=source, env=self.env,
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+        self.assertEqual(len(json.loads(build.stdout)["artifacts"]), 5)
+        for relative in ("tests/analyzers/node_modules/dependency/index.js", "assets/dist/keep.txt",
+                         "assets/node_modules/keep.txt"):
+            path = source / relative
+            path.parent.mkdir(parents=True)
+            path.write_bytes(relative.encode())
+        dependency = source / "tests/analyzers/node_modules/dependency/index.js"
+        generated = {path: path.read_bytes() for path in [*(source / "dist").iterdir(), dependency]}
+        copied = ("assets/dist/keep.txt", "assets/node_modules/keep.txt", "tests/analyzers/package-lock.json")
+        omitted = ("dist", "tests/analyzers/node_modules")
+
+        marker = self.data_dir / "prior-state.txt"
+        for action in ("--install", "--upgrade"):
+            with self.subTest(action=action):
+                result = self._install(action, "--doctor", source=source)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("Anvil doctor PASS", result.stdout)
+                self.assertEqual([path for path in omitted if (self.dest / path).exists()], [])
+                for path in copied:
+                    self.assertEqual((self.dest / path).read_bytes(), (source / path).read_bytes(), path)
+                self.assertEqual({path: path.read_bytes() for path in generated}, generated)
+            if action == "--install":
+                marker.write_bytes(b"retained installer state")
+        self.assertEqual(marker.read_bytes(), b"retained installer state")
 
     def test_workspace_install_in_its_own_source_excludes_installed_copies(self) -> None:
         source = self._copy_source("workspace source")

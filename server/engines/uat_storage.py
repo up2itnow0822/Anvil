@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -25,6 +26,8 @@ BUSY = "UAT ledger busy. Retry after the other writer finishes."
 @contextmanager
 def _windows_lock(repo: Path, timeout: float) -> Iterator[None]:
     """Use a kernel mutex so even a read-only checkout needs no lock file."""
+    if sys.platform != "win32":
+        raise OSError("Windows mutexes require Windows")
     import ctypes
     from ctypes import wintypes
 
@@ -55,7 +58,7 @@ def _windows_lock(repo: Path, timeout: float) -> Iterator[None]:
 @contextmanager
 def ledger_lock(repo: Path, timeout: float = 5.0) -> Iterator[None]:
     """Lock the stable checkout, never the ledger inode replaced on every save."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         with _windows_lock(repo, timeout):
             yield
         return
