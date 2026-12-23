@@ -17,6 +17,7 @@
 11. **Release evidence:** Keep the six local gates separate from independent release clearance. A source inventory, a verified archive or an engineering critique cannot grant clearance. Use a different model to critique each improvement and verify the result with real workflows before merging.
 12. **Candidate identity and history:** Smoke tests on Git use the committed tree. Release notes identify their range. Local previews must retain access to the complete result. Never overwrite a saved decision when a title is reused.
 13. **Connected clients:** Keep complete results available through the same eight tools, including from a remote client with no host filesystem. Preserve handshake-based MCP alongside per-request discovery. Limit saved report reads to the selected Anvil data directory. Run the pinned official client against the packaged server on stdio and isolated loopback in the required packaged tools job.
+14. **Concurrent use:** Keep action requirements consistent across discovery, help and dispatch. Preserve every acknowledged UAT write across profiles sharing a checkout. Run the acceptance history tests on native Windows as well as POSIX. A consuming handoff read may claim a note only once.
 
 ## Layout
 - `.antigravity-plugin/`, `.claude-plugin/`, `.cursor-plugin/` — platform manifests

@@ -12,7 +12,7 @@ anvil ship review_scope
 anvil ship preflight
 ```
 
-Use `uat finalize` when creating the log. Use `uat revalidate` to verify the same ledger, latest checks, captures and requirements without rewriting that log. Both record the outcome in local state. A failed recheck replaces the earlier result for preflight. The original commands do not run again.
+Use `uat finalize` when creating the log. Use `uat revalidate` to verify the same ledger, latest checks, captures and requirements without rewriting that log. The original commands do not run again. Profiles sharing a checkout share the ledger. Each data directory has its own receipts. If evidence is unreadable, restore it and revalidate successfully in the profile used for preflight.
 
 | Field | Meaning |
 | --- | --- |
@@ -21,7 +21,11 @@ Use `uat finalize` when creating the log. Use `uat revalidate` to verify the sam
 | `head_sha` | Candidate on which Anvil evaluated the evidence. |
 | `tree_sha` | Git tree of that candidate, from `ship review_scope`. |
 
-A records-only commit can preserve acceptance. A product change requires new captures. After a recorded fix, repeat every earlier passing check. Preserve evidence bytes across systems. For projects that track captures, consider `uat/evidence/** -text` in `.gitattributes` before collecting them. For ignored evidence, restore the original files privately. A Markdown log alone cannot issue a receipt.
+A records-only commit can preserve acceptance. A product change requires new captures. After a recorded fix, repeat every earlier passing check. Start the command or request after the fix. Anvil uses the capture's start time, falling back to file modification time for older or external evidence without that field.
+
+Preserve evidence bytes across systems. If you track a failed attempt and a passing retry under `uat/evidence/`, each changed file must match the last digest recorded for its path. An unrelated file in that directory counts as a product change. Consider `uat/evidence/** -text` in `.gitattributes` before collecting tracked captures. For ignored evidence, restore the original files privately. A Markdown log alone cannot issue a receipt.
+
+Anvil saves the ledger and log through an atomic rename. In Git it first tries the worktree's Git directory, then a temporary directory outside the worktree. If neither works on the same volume, it stages beside the target. After an interrupted save, check `git status`. If it lists an unfinished `uat/.ledger.json.*` or `uat/.UAT-LOG.md.*`, stop writers, inspect the file and move the confirmed partial copy outside the checkout. Check the original ledger and retry the interrupted operation.
 
 Release checks read the committed specification and test references, even in a sparse checkout. Commit `SPEC.md` as a regular file if you use it. A symlink fails validation. The standalone `uat verify_ears` command previews working files during development. Keep the checkout complete for the actual journeys. A failed recheck on a different product revision does not cancel this candidate's evidence.
 

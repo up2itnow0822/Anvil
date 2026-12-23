@@ -21,4 +21,4 @@ Triggered automatically if Anvil's **3-Strike Doom-Loop Breaker** fires:
 1. **Reproduce deterministically** with the smallest real command/input; capture exact error output.
 2. **Isolate the root cause** by inspecting actual state/data flow—never guess-patch symptoms.
 3. **Form and test one falsifiable hypothesis** at a time.
-4. **Fix the root cause + add a real regression test** proving the exact failure mode cannot recur; after a non-trivial fix, save the lesson via `anvil_state(action="solution_add", ...)` for Stage 7 compounding.
+4. **Fix the root cause and add a regression test.** Save the lesson from a non-trivial fix with `anvil_state(action="solution_add", title="<issue>", body="<cause, fix and verification>")`.

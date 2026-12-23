@@ -17,6 +17,7 @@ from .changelog import build_changelog as _build_changelog
 from .committed_source import committed_head, has_git_source, materialize_tree, tree_entries, tree_identity
 from .review_scope import review_scope
 from .uat_ledger import latest_product_receipt
+from .uat_storage import LedgerError, ledger_lock
 from .version_sync import sync_versions as _sync_versions
 
 
@@ -136,7 +137,7 @@ def _run_smoke(dest: Path, smoke_command: Optional[List[str]], timeout: int) -> 
 
 
 def _latest_valid_uat_receipt(repo: Path, db: StateDB, head: str) -> Optional[Dict[str, Any]]:
-    with db._connect() as conn:
+    with ledger_lock(repo), db._connect() as conn:
         rows = conn.execute(
             "SELECT status, digest, head_sha, payload_json FROM receipts "
             "WHERE repo_root = ? AND stage = 'uat' ORDER BY created_at DESC, id DESC",
@@ -165,7 +166,11 @@ def _preflight(repo: Path, data_dir: Optional[Path], require_clean_git: bool = T
     head = git_head_sha(repo)
     db = StateDB(data_dir)
     receipts = db.latest_receipts(repo, head)["receipts"]
-    receipts["uat"] = _latest_valid_uat_receipt(repo, db, head)
+    try:
+        receipts["uat"] = _latest_valid_uat_receipt(repo, db, head)
+        uat_gate = _receipt_check("uat", receipts, head)
+    except (LedgerError, OSError) as exc:
+        uat_gate = {"name": "head_receipt_uat", "pass": False, "detail": str(exc)}
     versions = _sync_versions(repo)
     has_docs = all(((repo / "README.md").is_file(), (repo / "LICENSE").is_file() or (repo / "LICENSE.md").is_file(), (repo / "CHANGELOG.md").is_file()))
     checks = [
@@ -173,7 +178,7 @@ def _preflight(repo: Path, data_dir: Optional[Path], require_clean_git: bool = T
         _version_check(versions),
         _receipt_check("quality", receipts, head),
         _receipt_check("security", receipts, head),
-        _receipt_check("uat", receipts, head),
+        uat_gate,
         {"name": "release_docs", "pass": has_docs, "detail": f"README+LICENSE+CHANGELOG present={has_docs}"},
     ]
     status = "pass" if all(c["pass"] for c in checks) else "fail"

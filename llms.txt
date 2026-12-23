@@ -1,6 +1,6 @@
 # Anvil
 
-> Full-lifecycle engineering plugin (v1.5.0) for Antigravity, Claude Code, Cursor, and Codex covering Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with pure Python 3.9+ stdlib deterministic tools and hooks.
+> Full-lifecycle engineering plugin (v1.6.0) for Antigravity, Claude Code, Cursor, and Codex covering Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with pure Python 3.9+ stdlib deterministic tools and hooks.
 
 ## Install
 - POSIX: `./scripts/install.sh --install --doctor`

@@ -57,6 +57,10 @@ jobs:
       - name: Exercise PowerShell, installed transports and retained state
         shell: pwsh
         run: python -W error::ResourceWarning tests/windows_install.py -v
+      - name: Verify concurrent acceptance records across Windows processes
+        run: python -W error::ResourceWarning -m unittest discover -s tests -p test_uat_history.py -v
+      - name: Verify committed retry paths on Windows
+        run: python -W error::ResourceWarning -m unittest discover -s tests -p test_uat_recovery.py -v
 
   host-install:
     name: Install in ${{ matrix.host }}

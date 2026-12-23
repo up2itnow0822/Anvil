@@ -1,6 +1,6 @@
 # Anvil
 
-**Full-lifecycle engineering plugin (`v1.5.0`) for Antigravity, Claude Code, Cursor, and Codex.**
+**Full-lifecycle engineering plugin (`v1.6.0`) for Antigravity, Claude Code, Cursor, and Codex.**
 
 Anvil unifies all 7 product engineering stages—**Research → Plan → Build → Review & UAT → Ship → Market → Maintain**—behind a zero-dependency Python 3.9+ stdlib MCP/CLI toolbelt, fast deterministic lifecycle hooks, and strict anti-bloat invariants.
 
@@ -77,7 +77,7 @@ Set `CLAUDE_BIN` or `CODEX_BIN` to the absolute path of the matching executable 
 
 ## Architecture & CLI
 
-The CLI and both MCP transports expose the same eight tools and share input validation. The CLI uses hyphens in flag names and MCP uses underscores in JSON field names.
+The CLI and both MCP transports expose the same eight tools and share input validation. Run `./bin/anvil uat --help` or `./bin/anvil state --help` to see the required flags for each action. MCP clients get the same requirements from `tools/list` using conditional JSON Schema. Required text must contain a non-whitespace character. The CLI uses hyphens in flag names and MCP uses underscores in JSON field names.
 
 ```sh
 ./bin/anvil map
@@ -146,11 +146,20 @@ Saving another decision with the same title creates a separate file. Existing no
 
 For the next feedback page, pass the returned `next_before_id` to `--before-id` and repeat until the value is null. Use the cursor from the response you read. The preview's cursor follows its last visible item. [Retrieve the complete report](#read-a-large-report-remotely) for any shortened items.
 
-Handoff loads consume the latest pending handoff by default. Use the following command to leave it pending.
+### Resume a session
+
+Save the next step in the current repository. Preview it without consuming it.
 
 ```sh
+./bin/anvil state handoff_save --content "Recheck the upgrade after restoring the fixture."
 ./bin/anvil state handoff_load --no-consume
 ```
+
+By default, `handoff_load` claims the newest pending note. Concurrent readers can each claim a different note. Antigravity and Claude SessionStart can also claim one. A failed attempt to save a long response leaves the note pending. If the connection drops after Anvil prepares the response, delivery to the client is unconfirmed. Use a preview first when that matters.
+
+SessionStart shows up to 4,000 characters of handoff text. Follow the [result ID](#read-a-large-report-remotely) in a shortened response to recover the full scrubbed note from `handoff.content` in the same data directory.
+
+### CLI aliases
 
 Existing spellings for version changes and command arguments remain available. Put the command flag last so child flags pass through. Use the negative switches below to skip Tier 1 security checks or allow a dirty worktree during preflight.
 
@@ -205,7 +214,11 @@ The setter validates the edit plan before writing and rereads the files before r
 
 ## Release evidence
 
-Commit the product changes before capturing passing CLI or HTTP evidence. Keep local state outside the project and ignore generated test output. If a check fails, record the fix, capture fresh evidence and repeat the affected checks. A recorded fix invalidates earlier passes across the ledger.
+Use `./bin/anvil uat init` to start or resume a run. On a retry, omit the title and journeys or supply the same values. Each capture gets its own file, even when names match. Give each check a stable ID and reuse it for retries. The ledger keeps the history and the latest result for each ID determines the count. If the ledger is busy, retry after the writer finishes. Repair or restore a damaged ledger before continuing.
+
+For a fresh run, stop all writers and move `uat/ledger.json` and any `uat/UAT-LOG.md` into a new archive directory outside the checkout. Leave `uat/evidence/` intact. The archived records still depend on those files. The moves are separate operations. If a move fails, restore the moved file before resuming. After verifying the archive, run `init` again.
+
+Commit the product changes before capturing passing CLI or HTTP evidence. Keep local state outside the project and ignore generated test output. If a check fails, record the fix and repeat every earlier passing check. Start new captures after recording the fix. A command or request that was already running cannot verify it.
 
 Use `./bin/anvil uat finalize` to write the acceptance log and a local receipt. After committing release records or restoring a clean checkout, use `./bin/anvil uat revalidate` to check the saved evidence and issue a new receipt without touching the ledger or log. This checks the captured results without rerunning the original commands. Keep the original evidence bytes available, including line endings.
 
