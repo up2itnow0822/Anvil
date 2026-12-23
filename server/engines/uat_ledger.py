@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from ..common import (
-    atomic_write_text,
     git_head_sha,
     resolve_repo_root,
     run_proc,
@@ -20,69 +19,30 @@ from ..common import (
     sha256_text,
 )
 from ..state_db import StateDB
+from ..tool_inputs import validate_action_inputs
 from .uat_requirements import REQ_ID_RE, requirement_coverage
-from .uat_revision import capture_revision, product_head, same_product_revision, stamped_revision
+from .uat_revision import capture_revision, capture_stamp, product_head, recorded_path, same_product_revision, start_capture
+from .uat_storage import LedgerError, init_uat, ledger_lock, load_ledger, save_capture, save_ledger, write_record
 
 
 def _uat_dir(repo: Path) -> Path:
     return repo / "uat"
 
 
-def _ledger_path(repo: Path) -> Path:
-    return _uat_dir(repo) / "ledger.json"
-
-
-def _load_ledger(repo: Path) -> Dict[str, Any]:
-    lp = _ledger_path(repo)
-    if not lp.is_file():
-        return {}
-    try:
-        return json.loads(lp.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def _save_ledger(repo: Path, ledger: Dict[str, Any]) -> None:
-    atomic_write_text(_ledger_path(repo), json.dumps(ledger, indent=2, sort_keys=True) + "\n")
-
-
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48] or "item"
-
-
-def _init_uat(repo: Path, title: str, journeys: List[str]) -> Dict[str, Any]:
-    (_uat_dir(repo) / "evidence").mkdir(parents=True, exist_ok=True)
-    ledger = {
-        "schema": "anvil.uat.v1",
-        "title": title or repo.name,
-        "head_sha": git_head_sha(repo),
-        "created_at": time.time(),
-        "last_fix_at": 0.0,
-        "journeys": journeys or ["core-end-to-end"],
-        "checks": [],
-        "fixes": [],
-    }
-    _save_ledger(repo, ledger)
-    return {"status": "ok", "ledger_path": str(_ledger_path(repo)), "head_sha": ledger["head_sha"]}
-
-
 def _capture_cli(repo: Path, name: str, command: List[str], timeout: int = 30) -> Dict[str, Any]:
     if not command:
         return {"status": "error", "error": "command list is required for capture_cli"}
-    ev_dir = _uat_dir(repo) / "evidence"
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    before = product_head(repo)
+    before, started_at = start_capture(repo)
     t0 = time.monotonic()
     code, out, err = run_proc(command, cwd=repo, timeout=timeout)
     ms = int((time.monotonic() - t0) * 1000)
 
-    ev_path = ev_dir / f"cli-{_slug(name)}-{int(time.time() * 1000)}.txt"
     content = (
         f"COMMAND: {' '.join(command)}\nEXIT_CODE: {code}\nDURATION_MS: {ms}\n"
-        f"HEAD_SHA: {capture_revision(repo, before)}\n--- STDOUT ---\n{scrub_secrets(out)}\n"
+        f"STARTED_AT: {started_at}\nHEAD_SHA: {capture_revision(repo, before)}\n--- STDOUT ---\n{scrub_secrets(out)}\n"
         f"--- STDERR ---\n{scrub_secrets(err)}\n"
     )
-    atomic_write_text(ev_path, content)
+    ev_path = save_capture(repo, "cli", name, ".txt", content)
     return {
         "status": "ok",
         "exit_code": code,
@@ -117,25 +77,23 @@ def _capture_http(repo: Path, name: str, url: str, opts: Dict[str, Any]) -> Dict
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return {"status": "error", "error": "url must be a valid http:// or https:// URL"}
-    ev_dir = _uat_dir(repo) / "evidence"
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    before = product_head(repo)
+    before, started_at = start_capture(repo)
     t0 = time.monotonic()
     http_status, resp_headers, resp_body, err_msg = _execute_http_req(parsed, opts)
     ms = int((time.monotonic() - t0) * 1000)
 
-    ev_path = ev_dir / f"http-{_slug(name)}-{int(time.time() * 1000)}.json"
     record = {
         "method": str(opts.get("method", "GET")).upper(),
         "url": url,
         "http_status": http_status,
+        "started_at": started_at,
         "duration_ms": ms,
         "head_sha": capture_revision(repo, before),
         "headers": resp_headers,
         "body": scrub_secrets(resp_body),
         "error": err_msg,
     }
-    atomic_write_text(ev_path, json.dumps(record, indent=2, sort_keys=True) + "\n")
+    ev_path = save_capture(repo, "http", name, ".json", json.dumps(record, indent=2, sort_keys=True) + "\n")
     return {
         "status": "ok" if not err_msg else "error",
         "http_status": http_status,
@@ -148,7 +106,9 @@ def _capture_http(repo: Path, name: str, url: str, opts: Dict[str, Any]) -> Dict
 
 def _check_pass_freshness(ledger: Dict[str, Any], check_id: str, ev_full: Path, ev_hash: str, ev_path: str) -> Optional[str]:
     last_fix = float(ledger.get("last_fix_at", 0.0))
-    if last_fix > 0 and ev_full.stat().st_mtime < last_fix:
+    started = capture_stamp(ev_full)[1] if last_fix > 0 else None
+    observed_at = started if started is not None else ev_full.stat().st_mtime
+    if last_fix > 0 and observed_at < last_fix:
         return f"Refused: evidence `{ev_path}` predates the latest fix; capture fresh evidence."
     prior_fails = {c.get("evidence_sha256") for c in ledger.get("checks", []) if c.get("id") == check_id and c.get("outcome") == "FAIL"}
     if ev_hash in prior_fails:
@@ -174,21 +134,21 @@ def _validate_evidence_file(repo: Path, ledger: Dict[str, Any], check_id: str, o
 
 
 def _record_check(repo: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
-    ledger = _load_ledger(repo)
+    ledger = load_ledger(repo)
     if not ledger:
         return {"status": "error", "error": "UAT ledger not initialized. Run action='init' first."}
     outcome = str(opts.get("outcome", "FAIL")).strip().upper()
     if outcome not in ("PASS", "FAIL", "BLOCKED"):
         return {"status": "error", "error": "outcome must be PASS, FAIL, or BLOCKED"}
     check_id = str(opts.get("check_id", ""))
-    ev_path = str(opts.get("evidence_path", "")).replace("\\", "/")
+    ev_path = Path(str(opts.get("evidence_path", "")).replace("\\", "/")).as_posix()
     ev_hash, err = _validate_evidence_file(repo, ledger, check_id, outcome, ev_path)
     if err or not ev_hash:
         return {"status": "error", "error": err or "Invalid evidence."}
 
     head = git_head_sha(repo)
     if outcome == "PASS":
-        captured = stamped_revision(repo / ev_path)
+        captured, _ = capture_stamp(repo / ev_path)
         if captured and not same_product_revision(repo, captured, head):
             return {"status": "error", "error": "Product changed since capture. Capture fresh evidence."}
 
@@ -196,7 +156,7 @@ def _record_check(repo: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
         "id": check_id,
         "journey": str(opts.get("journey", "default")) or "default",
         "outcome": outcome,
-        "evidence_path": ev_path,
+        "evidence_path": recorded_path(repo, ev_path),
         "evidence_sha256": ev_hash,
         "summary": str(opts.get("summary", "")),
         "req_ids": opts.get("req_ids") or [],
@@ -204,18 +164,18 @@ def _record_check(repo: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
         "recorded_at": time.time(),
     }
     ledger.setdefault("checks", []).append(entry)
-    _save_ledger(repo, ledger)
+    save_ledger(repo, ledger)
     return {"status": "ok", "check": entry}
 
 
 def _record_fix(repo: Path, check_id: str, description: str) -> Dict[str, Any]:
-    ledger = _load_ledger(repo)
+    ledger = load_ledger(repo)
     if not ledger:
         return {"status": "error", "error": "UAT ledger not initialized."}
     now = time.time()
     ledger["last_fix_at"] = now
     ledger.setdefault("fixes", []).append({"check_id": check_id, "description": description, "head_sha": git_head_sha(repo), "recorded_at": now})
-    _save_ledger(repo, ledger)
+    save_ledger(repo, ledger)
     return {"status": "ok", "last_fix_at": now}
 
 
@@ -229,7 +189,11 @@ def _invalid_checks(repo: Path, ledger: Dict[str, Any], head: str) -> Dict[str, 
     for cid, check in _latest_checks(ledger).items():
         if check["outcome"] != "PASS":
             continue
-        digest, error = _validate_evidence_file(repo, ledger, cid, "PASS", check["evidence_path"])
+        try:
+            digest, error = _validate_evidence_file(repo, ledger, cid, "PASS", check["evidence_path"])
+        except (OSError, ValueError) as exc:
+            invalid[cid] = f"Could not read evidence ({type(exc).__name__}). Check the capture and its permissions."
+            continue
         tested = check.get("head_sha", "")
         if tested not in revisions:
             revisions[tested] = same_product_revision(repo, tested, head, ledger)
@@ -248,7 +212,7 @@ def _ledger_digest(ledger: Dict[str, Any]) -> str:
 
 def latest_product_receipt(repo: Path, head: str, rows: Iterable[Any]) -> Optional[dict]:
     """A failed recheck supersedes passes for this product, including records-only commits."""
-    ledger = _load_ledger(repo)
+    ledger = load_ledger(repo)
     if not ledger:
         return None
     seen = set()
@@ -290,7 +254,7 @@ def _credit_passing_uat_reqs(
 
 def verify_ears_traceability(repo: Path, spec_path: str = "SPEC.md") -> Dict[str, Any]:
     """Credit exact IDs in tests or fresh, latest-PASS UAT checks."""
-    ledger = _load_ledger(repo)
+    ledger = load_ledger(repo)
     return _traceability(repo, spec_path, ledger, _invalid_checks(repo, ledger, git_head_sha(repo)))
 
 
@@ -332,7 +296,7 @@ def _revisions(repo: Path, latest: dict, invalid: dict) -> dict:
     heads = set()
     for cid, check in latest.items():
         if cid not in invalid and check["outcome"] == "PASS":
-            stamped = stamped_revision(repo / check["evidence_path"].replace("\\", "/"))
+            stamped, _ = capture_stamp(repo / check["evidence_path"].replace("\\", "/"))
             if stamped and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", stamped):
                 heads.add(stamped)
     recorded = {c["head_sha"] for c in latest.values() if c.get("head_sha")}
@@ -354,15 +318,23 @@ def _rendered_checks(latest: dict, invalid: dict) -> dict:
 
 
 def _finalize_uat(repo: Path, data_dir: Optional[Path], *, write_log: bool = True) -> Dict[str, Any]:
-    ledger = _load_ledger(repo)
-    latest = _latest_checks(ledger)
     head = git_head_sha(repo)
-    if not latest:
-        error = "UAT ledger missing or has zero checks; Default-FAIL."
-        return _record_result(repo, data_dir, {
+    try:
+        payload = _evaluate_run(repo, head, write_log)
+    except (OSError, ValueError) as exc:
+        error = str(exc)
+        payload = {
             "status": "fail", "head_sha": head, "summary": error, "error": error,
             "log_written": False, "log_path": None,
-        })
+        }
+    return _record_result(repo, data_dir, payload)
+
+
+def _evaluate_run(repo: Path, head: str, write_log: bool) -> dict:
+    ledger = load_ledger(repo)
+    latest = _latest_checks(ledger)
+    if not latest:
+        raise LedgerError("UAT ledger missing or has zero checks. Default-FAIL.")
 
     failing = [f"{cid} ({c['outcome']})" for cid, c in latest.items() if c["outcome"] != "PASS"]
     before = product_head(repo)
@@ -372,21 +344,29 @@ def _finalize_uat(repo: Path, data_dir: Optional[Path], *, write_log: bool = Tru
         failing.append("Product changed or has uncommitted changes. Commit and recheck the candidate.")
     status = "pass" if (not failing and not invalid and ears.get("status") != "fail") else "fail"
 
+    revisions = _revisions(repo, latest, invalid)
     log_path = _uat_dir(repo) / "UAT-LOG.md"
     if write_log:
         rendered = _rendered_checks(latest, invalid)
-        atomic_write_text(log_path, _render_uat_markdown(ledger, rendered, ears, status, head))
+        write_record(log_path, _render_uat_markdown(ledger, rendered, ears, status, head))
     passed = sum(c["outcome"] == "PASS" for c in latest.values()) - len(invalid)
     summary = f"UAT {status.upper()}: {passed}/{len(latest)} checks passed"
-    payload = {
+    return {
         "status": status, "head_sha": head,
-        **_revisions(repo, latest, invalid),
+        **revisions,
         "log_written": write_log, "log_path": str(log_path.relative_to(repo)) if write_log else None,
         "checks_total": len(latest), "checks_passed": passed,
         "failing": failing, "missing_evidence": list(invalid), "invalid_evidence": invalid,
         "ledger_digest": _ledger_digest(ledger), "ears": ears, "summary": summary,
     }
-    return _record_result(repo, data_dir, payload)
+
+
+def _status(repo: Path) -> dict:
+    ledger = load_ledger(repo)
+    return {
+        "status": "ok", "initialized": bool(ledger), "head_sha": git_head_sha(repo),
+        "checks_recorded": len(ledger.get("checks", [])), "fixes_recorded": len(ledger.get("fixes", [])),
+    }
 
 
 def run_uat_tool(
@@ -398,15 +378,24 @@ def run_uat_tool(
     repo = resolve_repo_root(cwd)
     act = (action or "status").strip().lower()
     dispatch = {
-        "init": lambda: _init_uat(repo, str(kwargs.get("title", repo.name)), kwargs.get("journeys") or []),
-        "capture_cli": lambda: _capture_cli(repo, str(kwargs.get("name", "cli")), [str(c) for c in (kwargs.get("command") or [])], int(kwargs.get("timeout", 30))),
-        "capture_http": lambda: _capture_http(repo, str(kwargs.get("name", "http")), str(kwargs.get("url", "")), kwargs),
+        "init": lambda: init_uat(repo, kwargs.get("title"), kwargs.get("journeys")),
+        "capture_cli": lambda: _capture_cli(repo, kwargs.get("name", "cli"), kwargs["command"], int(kwargs.get("timeout", 30))),
+        "capture_http": lambda: _capture_http(repo, kwargs.get("name", "http"), kwargs["url"], kwargs),
         "record_check": lambda: _record_check(repo, kwargs),
-        "record_fix": lambda: _record_fix(repo, str(kwargs.get("check_id", "")), str(kwargs.get("description", ""))),
+        "record_fix": lambda: _record_fix(repo, kwargs["check_id"], kwargs["description"]),
         "verify_ears": lambda: verify_ears_traceability(repo, str(kwargs.get("spec_path", "SPEC.md"))),
         "finalize": lambda: _finalize_uat(repo, data_dir),
         "revalidate": lambda: _finalize_uat(repo, data_dir, write_log=False),
-        "status": lambda: (lambda lg: {"status": "ok", "initialized": bool(lg), "checks_recorded": len(lg.get("checks", [])), "fixes_recorded": len(lg.get("fixes", [])), "head_sha": git_head_sha(repo)})(_load_ledger(repo)),
+        "status": lambda: _status(repo),
     }
     fn = dispatch.get(act)
-    return fn() if fn else {"status": "error", "error": f"Unknown UAT action: {action}"}
+    if not fn:
+        return {"status": "error", "error": f"Unknown UAT action: {action}"}
+    try:
+        validate_action_inputs("anvil_uat", {**kwargs, "action": act})
+        if act in ("capture_cli", "capture_http"):
+            return fn()  # A child command can itself read the ledger.
+        with ledger_lock(repo):
+            return fn()
+    except (ValueError, OSError) as exc:
+        return {"status": "error", "error": str(exc)}

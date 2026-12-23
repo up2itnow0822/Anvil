@@ -11,7 +11,7 @@ from .common import resolve_data_dir
 from .hook_engine import run_hook_cli
 from .mcp_http import main as run_mcp_http_cli
 from .mcp_server import dispatch_tool
-from .tool_inputs import TOOL_SPECS
+from .tool_inputs import ACTION_REQUIREMENTS, TOOL_SPECS
 
 
 def _print_json(data: Dict[str, Any]) -> None:
@@ -21,6 +21,10 @@ def _print_json(data: Dict[str, Any]) -> None:
 ALIASES = {"version": "--set-version", "command": "--cmd-args", "smoke_command": "--smoke-cmd"}
 NEGATIVE_FLAGS = {"include_tier1": "--no-tier1", "require_clean_git": "--allow-dirty"}
 COMMANDS = {ALIASES[key]: key for key in ("command", "smoke_command")}
+
+
+def _flag(key: str) -> str:
+    return ALIASES.get(key, "--" + key.replace("_", "-"))
 
 
 def _json_object(raw: str) -> dict:
@@ -41,7 +45,7 @@ def _add_boolean(parser: argparse.ArgumentParser, key: str, flag: str, help_text
 
 
 def _add_option(parser: argparse.ArgumentParser, key: str, field: dict) -> None:
-    flag = ALIASES.get(key, "--" + key.replace("_", "-"))
+    flag = _flag(key)
     help_text = field.get("description", "")
     kind = field["type"]
     if kind == "boolean":
@@ -65,7 +69,15 @@ def _add_option(parser: argparse.ArgumentParser, key: str, field: dict) -> None:
 
 def _add_tool(sub: Any, common: argparse.ArgumentParser, tool: dict) -> None:
     command = tool["name"].removeprefix("anvil_")
-    parser = sub.add_parser(command, parents=[common], allow_abbrev=False, help=tool["description"])
+    requirements = ACTION_REQUIREMENTS.get(tool["name"], {})
+    epilog = None
+    if requirements:
+        lines = [f"  {action}  {' '.join(map(_flag, keys))}" for action, keys in requirements.items()]
+        epilog = "Required flags by action\n" + "\n".join(lines)
+    parser = sub.add_parser(
+        command, parents=[common], allow_abbrev=False, help=tool["description"],
+        epilog=epilog, formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     schema = tool["inputSchema"]
     for key, field in schema["properties"].items():
         if key == "action":

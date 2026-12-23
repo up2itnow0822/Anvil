@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from .common import (
+    cap_payload,
     git_dirty_files,
     git_head_sha,
     resolve_data_dir,
@@ -19,83 +20,8 @@ from .common import (
 )
 from .result_pages import read_result
 from .solution_notes import literal_fts_query, solution_markdown
-from .state_setup import initialize_state
-from .tool_inputs import SQLITE_MAX_INT
-
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS receipts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    repo_root TEXT NOT NULL,
-    head_sha TEXT NOT NULL,
-    stage TEXT NOT NULL,
-    status TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    created_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_receipts_lookup
-    ON receipts (repo_root, head_sha, stage, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS handoffs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    repo_root TEXT NOT NULL,
-    conversation_id TEXT NOT NULL,
-    content TEXT NOT NULL,
-    consumed INTEGER NOT NULL DEFAULT 0,
-    created_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_handoffs_repo
-    ON handoffs (repo_root, consumed, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS doom_loop (
-    conversation_id TEXT NOT NULL,
-    signature TEXT NOT NULL,
-    count INTEGER NOT NULL,
-    last_tool TEXT NOT NULL,
-    last_error TEXT NOT NULL,
-    updated_at REAL NOT NULL,
-    PRIMARY KEY (conversation_id, signature)
-);
-
-CREATE TABLE IF NOT EXISTS solutions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    repo_root TEXT NOT NULL,
-    title TEXT NOT NULL,
-    tags TEXT NOT NULL,
-    body TEXT NOT NULL,
-    file_path TEXT NOT NULL DEFAULT '',
-    created_at REAL NOT NULL
-);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS solutions_fts USING fts5(
-    title, tags, body, content='solutions', content_rowid='id'
-);
-
-CREATE TRIGGER IF NOT EXISTS solutions_ai AFTER INSERT ON solutions BEGIN
-    INSERT INTO solutions_fts(rowid, title, tags, body)
-    VALUES (new.id, new.title, new.tags, new.body);
-END;
-
-CREATE TRIGGER IF NOT EXISTS solutions_ad AFTER DELETE ON solutions BEGIN
-    INSERT INTO solutions_fts(solutions_fts, rowid, title, tags, body)
-    VALUES ('delete', old.id, old.title, old.tags, old.body);
-END;
-
-CREATE TABLE IF NOT EXISTS feedback_queue (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    repo_root TEXT NOT NULL,
-    source_stage TEXT NOT NULL,
-    severity TEXT NOT NULL,
-    title TEXT NOT NULL,
-    evidence TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open',
-    created_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_feedback_repo
-    ON feedback_queue (repo_root, status, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_feedback_page ON feedback_queue (repo_root, status, id);
-"""
+from .state_setup import SCHEMA_SQL, initialize_state
+from .tool_inputs import SQLITE_MAX_INT, validate_action_inputs
 
 
 class StateDB:
@@ -177,7 +103,8 @@ class StateDB:
         return {"repo_root": str(repo_root), "head_sha": head, "receipts": latest}
 
     def save_handoff(self, repo_root: Path, conversation_id: str, content: str) -> Dict[str, Any]:
-        scrubbed = scrub_secrets(content)[:10000]
+        validate_action_inputs("anvil_state", {"action": "handoff_save", "content": content})
+        scrubbed = scrub_secrets(content)
         now = time.time()
         with self._connect() as conn:
             conn.execute(
@@ -187,21 +114,29 @@ class StateDB:
         return {"saved": True, "chars": len(scrubbed), "created_at": now}
 
     def pop_handoff(self, repo_root: Path, consume: bool = True) -> Optional[Dict[str, Any]]:
+        with self.handoff_delivery(repo_root, consume) as handoff:
+            return handoff
+
+    @contextlib.contextmanager
+    def handoff_delivery(
+        self, repo_root: Path, consume: bool = True,
+    ) -> Iterator[Optional[Dict[str, Any]]]:
+        """Keep a claim uncommitted until its response is ready."""
         with self._connect() as conn:
+            if consume:
+                conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """
                 SELECT id, conversation_id, content, created_at
                 FROM handoffs
                 WHERE repo_root = ? AND consumed = 0
-                ORDER BY created_at DESC LIMIT 1
+                ORDER BY created_at DESC, id DESC LIMIT 1
                 """,
                 (str(repo_root),),
             ).fetchone()
-            if not row:
-                return None
-            if consume:
+            if consume and row is not None:
                 conn.execute("UPDATE handoffs SET consumed = 1 WHERE id = ?", (row["id"],))
-            return dict(row)
+            yield dict(row) if row is not None else None
 
     def record_tool_outcome(
         self,
@@ -402,13 +337,20 @@ def run_state_tool(
     **kwargs: Any,
 ) -> Dict[str, Any]:
     act = (action or "status").strip().lower()
+    try:
+        validate_action_inputs("anvil_state", {**kwargs, "action": act})
+    except ValueError as exc:
+        return {"status": "error", "error": str(exc)}
     if act == "result_read":
         return read_result(data_dir or resolve_data_dir(), kwargs.get("result_id"), kwargs.get("offset", 0))
-    stage = str(kwargs.get("stage", "custom")).strip()
-    if act == "record_receipt" and (not stage or stage.lower() in ENGINE_STAGES):
+    stage = str(kwargs.get("stage", "")).strip()
+    if act == "record_receipt" and stage.lower() in ENGINE_STAGES:
         return {"status": "error", "error": "Use a nonempty manual receipt stage. Engine receipts require the actual check."}
     repo = resolve_repo_root(cwd)
     db = StateDB(data_dir)
+    if act == "handoff_load":
+        with db.handoff_delivery(repo, bool(kwargs.get("consume", True))) as handoff:
+            return cap_payload({"found": handoff is not None, "handoff": handoff}, data_dir=db.data_dir)
 
     def _status() -> Dict[str, Any]:
         receipts = db.latest_receipts(repo)
@@ -426,11 +368,10 @@ def run_state_tool(
         "classify": lambda: classify_ceremony(str(kwargs.get("task", "")), kwargs.get("files"), kwargs.get("estimated_loc"), repo),
         "status": _status,
         "record_receipt": lambda: db.record_receipt(repo, stage, str(kwargs.get("status", "pass")), str(kwargs.get("summary", "")), kwargs.get("payload", {})),
-        "handoff_save": lambda: db.save_handoff(repo, str(kwargs.get("conversation_id", "default")), str(kwargs.get("content", ""))),
-        "handoff_load": lambda: (lambda item: {"found": bool(item), "handoff": item})(db.pop_handoff(repo, consume=bool(kwargs.get("consume", True)))),
-        "solution_add": lambda: db.add_solution(repo, str(kwargs.get("title", "Untitled Solution")), [str(t) for t in (kwargs.get("tags") or [])], str(kwargs.get("body", "")), bool(kwargs.get("write_markdown", True))),
+        "handoff_save": lambda: db.save_handoff(repo, str(kwargs.get("conversation_id", "default")), kwargs["content"]),
+        "solution_add": lambda: db.add_solution(repo, kwargs["title"], [str(t) for t in (kwargs.get("tags") or [])], kwargs["body"], bool(kwargs.get("write_markdown", True))),
         "solution_search": lambda: {"query": str(kwargs.get("query", "")), "matches": db.search_solutions(str(kwargs.get("query", "")), int(kwargs.get("limit", 8)))},
-        "feedback_add": lambda: db.enqueue_feedback(repo, str(kwargs.get("source_stage", "maintain")), str(kwargs.get("severity", "medium")), str(kwargs.get("title", "")), str(kwargs.get("evidence", ""))),
+        "feedback_add": lambda: db.enqueue_feedback(repo, str(kwargs.get("source_stage", "maintain")), str(kwargs.get("severity", "medium")), kwargs["title"], str(kwargs.get("evidence", ""))),
         "feedback_list": lambda: db.feedback_page(repo, str(kwargs.get("status", "open")), kwargs.get("limit", 25), kwargs.get("before_id")),
     }
     fn = dispatch.get(act)

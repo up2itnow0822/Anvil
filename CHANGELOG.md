@@ -2,6 +2,16 @@
 
 All notable changes to `anvil` are documented in this file.
 
+## [1.6.0] - 2026-12-23
+### Changed
+- CLI help and MCP discovery show required inputs for each UAT and state action. Missing and blank required values produce an error before writing. Give manual receipts an explicit stage, feedback a title and saved solutions both a title and a body.
+- `uat init` resumes an existing run. Conflicting metadata or damaged records leave the original ledger intact. See [release evidence](README.md#release-evidence) for fresh runs.
+
+### Fixed
+- Concurrent callers in one checkout keep separate captures and preserve each recorded check or fix, including across different data directories.
+- CLI and HTTP captures that started before a fix can no longer certify it. Unreadable evidence fails revalidation. Teams that commit a failed attempt alongside a passing retry can carry both forward when the committed bytes match the ledger.
+- A handoff can be claimed by one consuming session. Long notes retain the full scrubbed text. Shortened SessionStart messages include a result ID. If report storage fails, the note stays pending.
+
 ## [1.5.0] - 2026-12-22
 ### Added
 - Focused maps retain project-wide ranks and local imports. Maps include Lean modules, C files and headers, and distinguish local modules with similar names.

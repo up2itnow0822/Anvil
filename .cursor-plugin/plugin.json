@@ -1,6 +1,6 @@
 {
   "name": "anvil",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Full-lifecycle engineering plugin: Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with deterministic quality, OWASP security, and release gates.",
   "agents": "./platform/cursor/agents",
   "rules": "./platform/cursor/rules",

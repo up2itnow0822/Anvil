@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
+import Ajv2020 from "ajv/dist/2020.js";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
@@ -131,6 +132,50 @@ async function readMap(client, project, expectedFiles) {
   return { files: report.map.length, pages: chunks.length, bytes: totalBytes };
 }
 
+async function checkActionInputs(client, tools, project) {
+  // REQ-020: validate what discovery advertises and what the server actually accepts.
+  // The command has one constrained position and accepts any number of later arguments.
+  const validator = new Ajv2020({ strictTuples: false });
+  const schemas = new Map(tools.map((tool) => [tool.name, validator.compile(tool.inputSchema)]));
+  const cases = [
+    ["anvil_uat", "capture_cli", { command: ["echo", "", " "] }],
+    ["anvil_uat", "capture_http", { url: "http://127.0.0.1" }],
+    ["anvil_uat", "record_check", { check_id: "one", evidence_path: "uat/evidence/review.txt" }],
+    ["anvil_uat", "record_fix", { check_id: "one", description: "Rebuilt" }],
+    ["anvil_state", "handoff_save", { content: "Read the log" }],
+    ["anvil_state", "solution_add", { title: "Resolved", body: "Rebuild after changes" }],
+    ["anvil_state", "feedback_add", { title: "Check help" }],
+    ["anvil_state", "record_receipt", { stage: "plan" }],
+    ["anvil_state", "result_read", { result_id: "0".repeat(32) }],
+  ];
+  for (const [name, action, fields] of cases) {
+    const valid = schemas.get(name);
+    assert.ok(valid({ action, ...fields }), action);
+    for (const key of Object.keys(fields)) {
+      const incomplete = { action, ...fields };
+      delete incomplete[key];
+      const blank = { action, ...fields, [key]: key === "command" ? [" ", "echo"] : "\u0085 \t" };
+      for (const args of [incomplete, blank]) {
+        const label = `${action} invalid ${key}: ${JSON.stringify(args)}`;
+        assert.equal(valid(args), false, label);
+        const result = await client.callTool(
+          { name, arguments: { cwd: project, ...args } }, { timeout: TIMEOUT_MS },
+        );
+        assert.equal(result.isError, true, label);
+        assert.equal(result.structuredContent.status, "error", label);
+        assert.ok(result.structuredContent.error.includes(key), label);
+      }
+    }
+  }
+  const capture = await callTool(client, "anvil_uat", {
+    action: "capture_cli",
+    cwd: project,
+    command: ["/bin/sh", "-c", 'test "$#" -eq 1 && test -z "$1" && printf ready', "--", ""],
+  });
+  assert.equal(capture.exit_code, 0);
+  assert.equal(capture.stdout_preview, "ready");
+}
+
 async function checkClient(mode, transport, project, expectedFiles) {
   const client = new Client({ name: "Anvil offline acceptance", version: "1.0.0" }, mode.options);
   const errors = [];
@@ -145,6 +190,7 @@ async function checkClient(mode, transport, project, expectedFiles) {
     const { tools } = await client.listTools(undefined, { timeout: TIMEOUT_MS });
     assert.deepEqual(tools.map(({ name }) => name).sort(), TOOL_NAMES);
     map = await readMap(client, project, expectedFiles);
+    await checkActionInputs(client, tools, project);
   } finally {
     await client.close();
   }

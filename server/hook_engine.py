@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 READONLY_PROMPT_RE = re.compile(r"^\s*(?:/?(?:ue:)?goal|/?anvil-ue)\s+(?:status|pause|clear)\b", re.IGNORECASE)
+HANDOFF_EXCERPT_CHARS = 4000
+SESSION_CONTEXT_CHARS = 4600
 
 
 def _host_summary() -> str:
@@ -78,11 +80,39 @@ def _resolve_cwd(payload: Dict[str, Any]) -> str:
     return str(payload.get("cwd") or first_ws or "")
 
 
+def _with_handoff(context: str, handoff: Dict[str, Any], data_dir: Path) -> str:
+    from .common import cap_payload
+
+    content = handoff["content"]
+    message = "Pending context-relay handoff:\n" + content[:HANDOFF_EXCERPT_CHARS]
+    if len(content) > HANDOFF_EXCERPT_CHARS:
+        saved = cap_payload({"found": True, "handoff": handoff}, data_dir=data_dir,
+                            max_chars=HANDOFF_EXCERPT_CHARS)
+        message += (
+            "\n[Handoff excerpt. In this Anvil profile call "
+            f"`anvil_state action=result_read result_id={saved['result_id']}` for the full JSON. "
+            "Join chunks, using next_offset as offset until null.]"
+        )
+    if context:
+        return context[:SESSION_CONTEXT_CHARS - len(message) - 1] + "\n" + message
+    return "[anvil] " + message
+
+
+def _session_start_output(context: str, platform_name: str) -> Dict[str, Any]:
+    if not context:
+        return {}
+    if platform_name == "claude":
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+    return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
+
+
 def _handle_session_start(payload: Dict[str, Any], platform_name: str) -> Dict[str, Any]:
     if platform_name == "cursor":
         return {"permission": "allow"}
     if platform_name not in ("antigravity", "claude"):
         return {}
+
+    import sqlite3
 
     from .common import load_config, resolve_repo_root
     from .state_db import StateDB
@@ -98,17 +128,16 @@ def _handle_session_start(payload: Dict[str, Any], platform_name: str) -> Dict[s
             f"Active GOAL.md ({goal['version']}, {goal['status']}/{goal['phase']}): {goal['title']} "
             f"[{len(goal['unchecked'])} unproven criteria]"
         )
-    context = " | ".join(parts)[:1000]
-    handoff = StateDB().pop_handoff(repo, consume=True)
-    if handoff:
-        message = "Pending context-relay handoff:\n" + str(handoff["content"])[:4000]
-        context = f"{context}\n{message}" if context else message
-    if not context:
-        return {}
-    context = "[anvil] " + context
-    if platform_name == "claude":
-        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
-    return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
+    context = "[anvil] " + " | ".join(parts)[:1000] if parts else ""
+    try:
+        db = StateDB()
+        with db.handoff_delivery(repo) as handoff:
+            if handoff is not None:
+                return _session_start_output(_with_handoff(context, handoff, db.data_dir), platform_name)
+    except (OSError, ValueError, sqlite3.Error):
+        # Preserve the pending handoff when its delivery fails.
+        pass
+    return _session_start_output(context, platform_name)
 
 
 class TranscriptUsage(NamedTuple):
@@ -176,7 +205,7 @@ def _format_context_notice(bucket: str, sample: TranscriptUsage) -> str:
     elif cache_pct is not None:
         token_label = f"{token_label}, cache {cache_pct}%"
     if bucket == "handoff":
-        return f"[anvil] Context alert ({token_label}): save a handoff with `anvil_state(action='handoff_save')`."
+        return f"[anvil] Context alert ({token_label}): save a handoff with `anvil_state(action='handoff_save', content='...')`."
     status = "warning threshold reached" if is_lower_bound else "approaching handoff threshold"
     return f"[anvil] Context gauge: {token_label} ({status})."
 

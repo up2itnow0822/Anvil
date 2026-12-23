@@ -359,9 +359,11 @@ def cap_payload(
     return compact_result(payload, serialized, data_dir or resolve_data_dir(), max_chars)
 
 
-def atomic_write_text(path: Path, content: str, mode: Optional[int] = None) -> None:
+def atomic_write_text(
+    path: Path, content: str, mode: Optional[int] = None, *, temp_dir: Optional[Path] = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(temp_dir or path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(content)

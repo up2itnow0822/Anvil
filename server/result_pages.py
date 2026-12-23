@@ -111,7 +111,7 @@ def _result_summary(payload: dict, spill: dict, max_chars: int) -> dict:
     if "error" in payload:
         summary["error"] = str(payload["error"])[:1000]
         _fit_preview(summary, "error", max_chars)
-    for key in ("counts", "head_sha", "tree_sha", "open_feedback_count", "pending_handoff", "open_feedback"):
+    for key in ("counts", "head_sha", "tree_sha", "found", "open_feedback_count", "pending_handoff", "open_feedback"):
         if key not in payload:
             continue
         summary[key] = payload[key]

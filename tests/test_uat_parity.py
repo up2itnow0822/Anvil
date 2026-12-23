@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -119,8 +120,8 @@ class TestUatParity(unittest.TestCase):
     def _json(self, path: str) -> dict[str, Any]:
         return json.loads((self.repo / path).read_text(encoding="utf-8"))
 
-    def _serve(self) -> str:
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _CaptureHandler)
+    def _serve(self, handler=_CaptureHandler) -> str:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -158,6 +159,58 @@ class TestUatParity(unittest.TestCase):
         self.assertEqual(cli_ears["status"], "pass", cli_ears)
         self.assertEqual(cli_ears["covered"], dict.fromkeys(REQUIREMENTS, ["uat:cli", "uat:mcp"]))
 
+    def test_same_name_http_captures_keep_their_individual_responses(self) -> None:
+        url = self._serve()
+
+        def capture(number):
+            return self._cli("capture_http", "--name", "signup", "--method", "POST", "--url", url,
+                             "--body", str(number))
+
+        with ThreadPoolExecutor(6) as pool:
+            captures = list(pool.map(capture, range(12)))
+        self.assertEqual(len({c["evidence_path"] for c in captures}), len(captures))
+        for number, entry in enumerate(captures):
+            record = self._json(entry["evidence_path"])
+            self.assertEqual(json.loads(record["body"])["body"], str(number))
+
+    def test_http_capture_started_before_fix_remains_stale_after_response(self) -> None:
+        self._cli("init")
+        arrived = threading.Event()
+        release = threading.Event()
+
+        class HeldRequest(_CaptureHandler):
+            def do_GET(self) -> None:
+                arrived.set()
+                if release.wait(10):
+                    super().do_GET()
+                else:
+                    self.send_error(503)
+
+        url = self._serve(HeldRequest)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self._cli, "capture_http", "--url", url)
+            try:
+                self.assertTrue(arrived.wait(8), "HTTP request never reached the barrier")
+                self._cli("record_fix", "--check-id", "ready", "--description", "Restarted service")
+            finally:
+                release.set()
+            captured = pending.result(timeout=10)
+        evidence = captured["evidence_path"]
+        self.assertEqual(self._json(evidence)["http_status"], 200)
+        recorded = self._cli("record_check", "--check-id", "ready", "--outcome", "FAIL",
+                             "--evidence-path", evidence)
+        self.assertEqual(recorded["check"]["outcome"], "FAIL")
+        ledger = self.repo / "uat/ledger.json"
+        before = ledger.read_bytes()
+        refused = self._cli("record_check", "--check-id", "different", "--outcome", "PASS",
+                            "--evidence-path", evidence, expected_exit=1)
+        self.assertRegex(refused["error"].lower(), r"fresh|predate|stale")
+        self.assertEqual(ledger.read_bytes(), before)
+        fresh = self._cli("capture_http", "--url", url)
+        self._cli("record_check", "--check-id", "ready", "--outcome", "PASS", "--evidence-path",
+                  fresh["evidence_path"], "--req-ids", *REQUIREMENTS)
+        self.assertEqual(self._cli("revalidate")["status"], "pass")
+
     def test_http_request_options_and_timeout(self) -> None:
         url = self._serve()
         body = '{"unit": "café"}'
@@ -187,6 +240,7 @@ class TestUatParity(unittest.TestCase):
         for initialize in (
             lambda: self._cli("init"),
             lambda: self._mcp("init"),
+            lambda: self._mcp("init", title="", journeys=[]),
             lambda: self._cli("init", "--title", expected_title, "--journeys", *expected_journeys),
             lambda: self._mcp("init", title=expected_title, journeys=expected_journeys),
         ):

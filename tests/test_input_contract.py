@@ -19,6 +19,26 @@ from server.tool_inputs import validate_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
 
+ACTION_INPUTS = {
+    "capture_cli": {"command": ["echo", "ready"]},
+    "capture_http": {"url": "http://localhost"},
+    "record_check": {"check_id": "one", "evidence_path": "uat/evidence/log.txt"},
+    "record_fix": {"check_id": "one", "description": "Rebuilt"},
+    "handoff_save": {"content": "Resume here"},
+    "solution_add": {"title": "Decision", "body": "Build locally."},
+    "feedback_add": {"title": "Improve help"},
+    "record_receipt": {"stage": "plan"},
+    "result_read": {"result_id": "0" * 32},
+}
+
+
+def cli_flags(fields: dict) -> list[str]:
+    flags = []
+    for key, value in fields.items():
+        flags.append("--cmd-args" if key == "command" else "--" + key.replace("_", "-"))
+        flags.extend(value if isinstance(value, list) else [value])
+    return flags
+
 
 class TestInputContract(unittest.TestCase):
     def setUp(self) -> None:
@@ -80,8 +100,7 @@ class TestInputContract(unittest.TestCase):
             actions = fields.get("action", {}).get("enum", [])
             for action in actions:
                 with self.subTest(tool=cmd, action=action):
-                    extras = {"capture_http": ["--url", "http://localhost"],
-                              "result_read": ["--result-id", "0" * 32]}.get(action, [])
+                    extras = cli_flags(ACTION_INPUTS.get(action, {}))
                     self.assertEqual(self._parsed(cmd, action, *extras)["action"], action)
             for key, field in fields.items():
                 if key == "action":
@@ -103,7 +122,45 @@ class TestInputContract(unittest.TestCase):
         values = self._parsed("state", "classify", "--files=-x", "--files=--help", "--files=--", "--task=--")
         self.assertEqual(values["files"], ["-x", "--help", "--"])
         self.assertEqual(values["task"], "--")
-        self.assertEqual(self._parsed("uat", "record_check", "--outcome", " pass ")["outcome"], "PASS")
+        check = self._parsed("uat", "record_check", "--outcome", " pass ", *cli_flags(ACTION_INPUTS["record_check"]))
+        self.assertEqual(check["outcome"], "PASS")
+        capture = self._parsed("uat", "capture_cli", "--cmd-args", "--", "echo", "", " ")
+        self.assertEqual(capture["command"], ["echo", "", " "])
+
+    def _invalid_actions(self, cmd, action, values):
+        requests = []
+        for missing in values:
+            incomplete = {k: v for k, v in values.items() if k != missing}
+            blank = {**values, missing: [" ", "echo"] if missing == "command" else "\u0085 \t"}
+            for fields in (incomplete, blank):
+                cli = self._cli(cmd, action, *cli_flags(fields))
+                self.assertEqual(cli.returncode, 1, (action, fields))
+                self.assertIn(missing, json.loads(cli.stdout)["error"])
+                params = {"name": "anvil_" + cmd, "arguments": dict(fields, action=action, cwd=str(self.root))}
+                requests.append({"method": "tools/call", "params": params})
+        return requests
+
+    def test_action_help_and_missing_inputs_before_writes(self) -> None:
+        # REQ-020: the CLI guide and MCP reject incomplete actions before opening state.
+        requests = []
+        for tool in self._stdio({"method": "tools/list"})[0]["tools"]:
+            actions = tool["inputSchema"]["properties"].get("action", {}).get("enum", [])
+            cmd = tool["name"].removeprefix("anvil_")
+            if cmd not in ("uat", "state"):
+                continue
+            help_lines = self._cli(cmd, "--help").stdout.splitlines()
+            for action in set(actions).intersection(ACTION_INPUTS):
+                values = ACTION_INPUTS[action]
+                flags = [flag for flag in cli_flags(values) if flag.startswith("--")]
+                self.assertTrue(any(action in line and all(f in line for f in flags) for line in help_lines), action)
+                requests.extend(self._invalid_actions(cmd, action, values))
+        self.assertEqual(len(requests), 24)
+        for result in self._stdio(*requests):
+            self.assertTrue(result["isError"], result)
+            self.assertEqual(result["structuredContent"]["status"], "error")
+        self.assertFalse((self.data / "state.sqlite").exists())
+        self.assertFalse((self.root / "uat").exists())
+        self.assertFalse((self.root / "docs").exists())
 
     def test_smoke_command_owns_flags_including_child_separator(self) -> None:
         child = [sys.executable, "-c", "import sys,json; print(json.dumps(sys.argv[1:]))",

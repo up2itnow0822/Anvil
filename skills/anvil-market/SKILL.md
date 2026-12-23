@@ -26,4 +26,4 @@ Never ship marketing claims that drift from the real codebase. Every version, CL
 4. **Draft Launch Distribution Kit (Draft Only Until User Approves External Sends):**
    - Prepare concise channel drafts (GitHub Release notes, HN/Product Hunt/social summaries) pulling exclusively from the Verified Claims Ledger. Never post externally without user approval.
 5. **Feed Launch Learnings Back to Stage 1:**
-   - Record post-launch adoption gaps or user friction via `anvil_state(action="feedback_add", source_stage="market", ...)` to inform the next `anvil-ue` review round.
+   - Record post-launch adoption gaps or user friction with `anvil_state(action="feedback_add", title="<observed problem>", source_stage="market")` to inform the next `anvil-ue` review round.

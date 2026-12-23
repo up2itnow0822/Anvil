@@ -1,5 +1,14 @@
-# Workflow: Project maps and complete results for connected clients
-**Status:** verifying
+# Workflow: Durable acceptance records and session handoffs
+**Status:** building
+
+## v1.6 verification
+- [x] Reproduce ten failures through installed 1.5.0 with disposable profiles. Confirm repeat initialization, concurrent records, handoff delivery and incomplete actions with separate model reviews and test them against the previous release.
+- [x] Twelve simultaneous writes left all 12 records across two profiles, and all 12 same-name captures preserved distinct outputs. Verified recovery after terminating a writer on POSIX. Follow-up tests cover pre-fix captures, inconsistent timestamps, unreadable files and committed retry history.
+- [x] Verified single-consumer delivery, two SessionStart adapters, complete recovery of a long note and retry after a failed result write.
+- [x] Compared all nine required actions in CLI help and packaged discovery. The official client tested missing and blank fields over both transports.
+- [x] A follow-up review caught relative path spellings and an interrupted atomic save. Four paths survived a records-only commit. The original ledger stayed byte-identical after a terminated write and revalidation passed after retry.
+- [x] Retested parent path segments and case aliases with both current and legacy checks. A clean records-only commit retained its passing result.
+- [ ] Verify the reviewed changes on both runtime generations, the extracted packages and installed hosts. Recheck the resulting merge and primary installation.
 
 ## v1.5 verification
 - [x] Reproduce incomplete maps, remote report loss and simultaneous first-use failures in the installed version. Check the same cases independently with another model.
@@ -7,7 +16,7 @@
 - [x] The installed client recovered all 50 subjects over HTTP after a restart. Every official client mode retrieved a complete 64-file map on both transports. Checked page size, malformed requests, custom statuses and profile boundaries.
 - [x] All 40 simultaneous and eight sequential request pairs retained both receipts after the startup fix. A separate cold and warm test retained 48 receipts and 48 handoffs, each once. A persistent lock failed in 5.05 seconds. Retry after release preserved the existing rows.
 - [x] A different model accepted the corrected implementation. Both real host installers and five package checksums passed. An upgrade from 1.4.0 retained state. Fourteen packaged analyzer tests passed on each local runtime.
-- [ ] Verify the approved merge, main workflow and primary upgrade. Repeat the installed exercises.
+- [x] [PR #11](https://github.com/up2itnow0822/Anvil/pull/11) merged the reviewed tree. All eight main jobs succeeded. The primary installation preserved its existing records and passed all six installed retests.
 
 ## v1.4 verification
 - [x] Reproduce nine failures with installed 1.3.0. Record the original transcripts outside the product. Exercise a healthy handoff across CLI and MCP restarts.

@@ -13,6 +13,28 @@ from .result_pages import RESULT_ID_PATTERN
 MAX_TIMEOUT_SECONDS = (2**31 - 1) // 1000
 SQLITE_MAX_INT = 2**63 - 1
 
+ACTION_REQUIREMENTS = {
+    "anvil_uat": {
+        "capture_cli": ("command",),
+        "capture_http": ("url",),
+        "record_check": ("check_id", "evidence_path"),
+        "record_fix": ("check_id", "description"),
+    },
+    "anvil_state": {
+        "record_receipt": ("stage",),
+        "handoff_save": ("content",),
+        "solution_add": ("title", "body"),
+        "feedback_add": ("title",),
+        "result_read": ("result_id",),
+    },
+}
+
+# Spell out Python's whitespace set so the same pattern works in JavaScript.
+NON_BLANK_PATTERN = (
+    r"[^\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A"
+    r"\u2028\u2029\u202F\u205F\u3000]"
+)
+
 TOOL_SPECS: List[Dict[str, Any]] = [
     {
         "name": "anvil_map",
@@ -168,6 +190,27 @@ TYPES = {"boolean": bool, "integer": int, "string": str, "array": list, "object"
 HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
 
+def _non_blank_schema(field: dict) -> dict:
+    non_blank = {"type": "string", "pattern": NON_BLANK_PATTERN}
+    if field["type"] == "array":
+        return {"type": "array", "minItems": 1, "prefixItems": [non_blank]}
+    return non_blank
+
+
+for tool, actions in ACTION_REQUIREMENTS.items():
+    schema = SCHEMAS[tool]
+    schema["allOf"] = [
+        {
+            "if": {"properties": {"action": {"const": action}}, "required": ["action"]},
+            "then": {
+                "required": list(keys),
+                "properties": {key: _non_blank_schema(schema["properties"][key]) for key in keys},
+            },
+        }
+        for action, keys in actions.items()
+    ]
+
+
 def _check_headers(headers: dict) -> None:
     for key, value in headers.items():
         if not HEADER_NAME.fullmatch(key) or not isinstance(value, str):
@@ -232,11 +275,19 @@ def _normalize(key: str, value: Any, field: dict) -> Any:
     return value
 
 
-def _check_action_inputs(name: str, inputs: dict) -> None:
-    if name == "anvil_uat":
-        _check_http(inputs)
-    elif name == "anvil_state" and inputs["action"] == "result_read" and "result_id" not in inputs:
-        raise ValueError("Missing required argument: result_id")
+def validate_action_inputs(tool: str, args: dict) -> None:
+    """Check the action's required fields, including for direct engine calls."""
+    keys = ACTION_REQUIREMENTS.get(tool, {}).get(args.get("action"), ())
+    for key in keys:
+        if key not in args:
+            raise ValueError(f"Missing required argument: {key}")
+        field = SCHEMAS[tool]["properties"][key]
+        value = args[key]
+        _check_field(key, value, field)
+        text = value[0] if field["type"] == "array" else value
+        if not re.search(NON_BLANK_PATTERN, text):
+            label = f"First {key} argument" if field["type"] == "array" else key
+            raise ValueError(f"{label} must not be blank")
 
 
 def validate_inputs(name: str, arguments: Any) -> Dict[str, Any]:
@@ -257,7 +308,9 @@ def validate_inputs(name: str, arguments: Any) -> Dict[str, Any]:
             raise ValueError(f"Unknown argument for {name}: {key}")
         inputs[key] = _normalize(key, value, fields[key])
         _check_field(key, inputs[key], fields[key])
-    _check_action_inputs(name, inputs)
+    validate_action_inputs(name, inputs)
+    if name == "anvil_uat":
+        _check_http(inputs)
     try:
         json.dumps(inputs, allow_nan=False, ensure_ascii=False).encode("utf-8")
     except (ValueError, RecursionError) as exc:

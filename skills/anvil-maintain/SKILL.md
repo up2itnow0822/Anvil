@@ -16,7 +16,7 @@ Keep shipped products fast, secure, clean, and progressively easier to evolve ov
    - Keep the returned path. A repeated title gets a new filename. Query `solution_search` using the original spelling of identifiers such as `React.useEffect`. The index covers projects sharing the selected data directory.
 2. **Codebase Garbage-Collection & DOX-Drift Sweep:**
    - Run `anvil_quality(scope="full")` and `anvil_security(include_tier1=true)` periodically.
-   - Review `legacy_debt` (oversized legacy files, clones, complexity hotspots, DOX `AGENTS.md` broken paths) and either resolve high-leverage debt in a focused PR or log prioritized items via `anvil_state(action="feedback_add", source_stage="maintain", ...)`.
+   - Review `legacy_debt` (oversized files, clones, complexity hotspots and broken DOX paths). Fix high-impact items in a focused PR or log them with `anvil_state(action="feedback_add", title="<issue>", source_stage="maintain")`.
 3. **Safe Dependency, Schema & CVE Upgrades:**
    - Check lockfiles, floating versions, and CVE advisories (`anvil_security` + detected Tier 1 `trivy`/`osv-scanner`/`npm audit`/`uv`).
    - Apply upgrades in small, isolated commits; prove behavioral equivalence by re-running unit tests, `anvil_quality`, `anvil_security`, and `anvil_ship(action="clean_room_smoke")`.

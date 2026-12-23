@@ -9,6 +9,9 @@ Tests own fixtures and assertions. CI selects the platform matrix.
 ## Local Contracts
 Use temporary roots for mutable state. Keep the default suite runnable without optional host applications or network services.
 - Check every field and action from MCP discovery against the CLI. Verify matching results and rejection before side effects with real subprocesses, loopback HTTP and SQLite.
+- Use `test_uat_history.py` on POSIX and Windows to verify retries, malformed state, simultaneous writers across profiles, abandoned locks and recovery. Exercise captures that overlap a fix for both CLI and HTTP. Check read-only evidence on POSIX and verify historical captures against committed bytes in `test_release_evidence.py`.
+- Exercise both new and legacy spellings of committed paths in `test_uat_recovery.py`. Cover case aliases and a separate same-content name on the relevant filesystems. On POSIX interrupt a real ledger write, retry it and check the working tree for leftover files.
+- Exercise concurrent claims, read-only previews, complete recovery from both supported session hooks and rollback after failed storage in `test_handoff_delivery.py`.
 - Exercise version changes only in disposable projects or source copies. Verify independent reads, failed edits and preservation of existing distribution files on rejection.
 - Invoke `windows_install.py` directly on Windows with PowerShell 7. Run MCP and hooks from the installed target configuration with no checkout paths in the environment. Retrieve a large map by ID after upgrade on each target.
 - Verify installed and staged diagnostics on Antigravity, Claude and Cursor. Check missing targets, damaged commands, recovery and co-installed data paths. Portable layout checks supplement the real Windows lifecycle.
@@ -23,7 +26,7 @@ Use temporary roots for mutable state. Keep the default suite runnable without o
 - Compare full and focused imports across a mixed-language project in `test_repo_map.py`. Check same-name files, excluded caches and real CLI and MCP output.
 - Reassemble complete reports through the transports in `test_result_pages.py`. Test fresh and warm database starts, row counts, integrity, lock release and a shared timeout across successive schema locks in `test_state_startup.py`.
 - Test legacy and per-request MCP on real stdio and loopback HTTP in `test_mcp_versions.py`. Preserve direct calls without discovery and check errors before writes.
-- Run `analyzers/mcp-client.mjs` beside its locked dependencies with `ANVIL_BIN` set to the packaged CLI. Check each client mode, error callbacks and complete reconstruction through the public tools. Keep the SDK out of the shipped plugin.
+- Run `analyzers/mcp-client.mjs` beside its locked dependencies with `ANVIL_BIN` set to the packaged CLI. Check each client mode, error callbacks and complete reconstruction through the public tools. Compare discovered JSON Schema 2020-12 requirements with actual rejected calls. Keep the SDK and Ajv out of the shipped plugin.
 
 ## Work Guidance
 Prove the original failure and include the corresponding successful case.
