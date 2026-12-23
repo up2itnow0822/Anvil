@@ -1,29 +1,31 @@
 ---
 name: anvil-market
 description: >-
-  Stage 6 Market & GTM: build and mechanically code-verify .agents/product-marketing.md, README.md, llms.txt,
-  SEO/AEO/GEO metadata, analytics instrumentation, and zero-slop launch kits synchronized with shipped code.
+  Stage 6 documentation and launch review. Compare product version labels, CLI options, event names,
+  local links and HTML metadata with project files. Collect separate evidence for behavior and performance.
 ---
 
-# Anvil Stage 6: Code-Truth Marketing & Launch Kit
+# Anvil Stage 6 · Public claims and launch evidence
 
-Never ship marketing claims that drift from the real codebase. Every version, CLI flag, benchmark, link, and analytics event is verified mechanically against repository ground truth.
+## Prepare a claims ledger
 
-## Steps
-1. **Initialize or Update the Single-Source Marketing Spine:**
-   - Call `anvil_market(action="init", product_name="<name>")` to create `.agents/product-marketing.md` (if absent).
-   - Define concrete ICP, one-line positioning, verified differentiation (from `GOAL.md` Market Map), a **Verified Claims Ledger** (every number/claim tied to a file or test output), and declared analytics events (`- event: <name>`).
-2. **Author Conversion-Ready Public Docs & `llms.txt`:**
-   - Ensure `README.md` opens with clear positioning, a copy-pasteable 1-command install + verify block, architecture summary, and zero AI-slop hype phrases.
-   - For public tools/sites, maintain `llms.txt` (concise machine-readable product index for AI discovery/GEO) and verify `<title>`, meta description, OpenGraph, and JSON-LD on web pages.
-3. **Run Code-Truth Verification Gate:**
-   - Call `anvil_market(action="audit")` to check:
-     - Documented `--flags` actually exist in source code.
-     - Claimed versions match repo manifests (`plugin.json` / `package.json` / `pyproject.toml`).
-     - Relative doc links resolve cleanly.
-     - Declared analytics events exist in source code.
-     - Zero AI-slop filler phrases and valid HTML SEO/AEO tags.
-4. **Draft Launch Distribution Kit (Draft Only Until User Approves External Sends):**
-   - Prepare concise channel drafts (GitHub Release notes, HN/Product Hunt/social summaries) pulling exclusively from the Verified Claims Ledger. Never post externally without user approval.
-5. **Feed Launch Learnings Back to Stage 1:**
-   - Record post-launch adoption gaps or user friction with `anvil_state(action="feedback_add", title="<observed problem>", source_stage="market")` to inform the next `anvil-ue` review round.
+Call `anvil_market(action="init", product_name="<name>")` to create `.agents/product-marketing.md` if absent. Identify the intended user, the job they need to do and what distinguishes this release. Give each public claim a source, test result or pending status. Keep setup steps specific to the edition being distributed.
+
+Write a product version on its own line, starting with `Version` or `Versión`. Include prerelease and build suffixes. Write each analytics name on its own line in the marketing file, for example `` - event: `Export finished` ``.
+
+## Run the static checks
+
+Call `anvil_market(action="audit")` and read the findings, `docs_checked` and `html_pages_checked`.
+
+- In `README.md`, `.agents/product-marketing.md` and `llms.txt`, check standalone long options in backticks and product version labels. The audit compares spelling against scanned source and readable release declarations. Run `anvil_ship(action="version_sync")` to check all declarations.
+- Compare event names with complete quoted strings. Review dynamic names with the implementation owner. A string in a file can be unrelated to an event.
+- Fix broken inline links to repository files or directories. Check published site routes, anchors and external links separately.
+- Inspect the title, description, Open Graph title and JSON-LD findings for static pages. Validate structured data and the deployed page separately.
+
+## Verify the user experience
+
+1. Install the release in a clean profile. Follow the README and record the command, output and version. Check generated help and the subcommand that accepts each option.
+2. Exercise each declared event with disposable data and confirm the name and payload arrive in a test destination.
+3. For a performance claim, retain the workload, environment, measurement command and results. A link to a benchmark only locates the file.
+4. Draft release notes and channel copy from supported claims. Obtain authorization before sending anything externally.
+5. Record observed friction using `anvil_state(action="feedback_add", title="<observed problem>", source_stage="market")` for the next review.

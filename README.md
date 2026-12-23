@@ -1,10 +1,14 @@
 # Anvil
 
-**Full-lifecycle engineering plugin (`v1.6.0`) for Antigravity, Claude Code, Cursor, and Codex.**
+**Full-lifecycle engineering plugin for Antigravity, Claude Code, Cursor, and Codex.**
+
+Version `1.7.0`
 
 Anvil unifies all 7 product engineering stages—**Research → Plan → Build → Review & UAT → Ship → Market → Maintain**—behind a zero-dependency Python 3.9+ stdlib MCP/CLI toolbelt, fast deterministic lifecycle hooks, and strict anti-bloat invariants.
 
 ## One-Click Install & Verify
+
+These commands run from a source checkout. If you downloaded a package, use the README inside your [extracted edition](#distribution-diagnostics). The Claude Code and Codex ZIPs each include a local marketplace.
 
 ```sh
 ./scripts/install.sh --install --doctor
@@ -55,8 +59,8 @@ The [CI workflow](.github/workflows/ci.yml) runs three installation checks and a
 | Environment | Local command | What it verifies |
 | --- | --- | --- |
 | Native Windows with PowerShell 7 | `python tests/windows_install.py -v` | Installs all three targets in paths with spaces, exercises the installed MCP and hook commands, runs doctor and checks upgrade and uninstall. A broken upgrade must preserve the working installation. |
-| Claude Code on Linux or macOS | `python3 tests/claude_install.py -v` | Registers the local marketplace, installs and validates the cached plugin, runs the installed CLI and declared MCP command, then removes the plugin and marketplace. |
-| Codex on Linux or macOS | `python3 tests/codex_install.py -v` | Installs the built ZIP through a temporary local marketplace. Codex must report 11 enabled skills from its cache and all eight tools from the running MCP server before uninstall. |
+| Claude Code on Linux or macOS | `python3 tests/claude_install.py -v` | Registers the checkout and extracted ZIP in separate profiles. Validates both caches, runs the installed CLI and declared MCP command, then removes each plugin and marketplace. |
+| Codex on Linux or macOS | `python3 tests/codex_install.py -v` | Installs the extracted ZIP through its bundled marketplace. Codex must report 11 enabled skills from its cache and all eight tools from the running MCP server before uninstall. |
 | Packaged quality tools on Linux or macOS | `ANVIL_BIN=/absolute/path/to/bin/anvil python3 tests/quality_tools.py -v` | Checks the CLI with Node, Ruff, Biome, ESLint, TypeScript and Pyright on PATH. CI uses the extracted Codex ZIP and locks in `tests/analyzers/`. |
 | Official MCP client on Linux or macOS | `ANVIL_BIN=/absolute/path/to/bin/anvil node tests/analyzers/mcp-client.mjs` | Run after installing the test dependencies with `npm ci --prefix tests/analyzers --ignore-scripts`. The client retrieves a complete map over stdio and loopback HTTP in five negotiation modes. CI installs dependencies outside the checkout and disables external networking for the test. |
 
@@ -72,7 +76,7 @@ Set `CLAUDE_BIN` or `CODEX_BIN` to the absolute path of the matching executable 
 | **Hardened Security** | `PreToolUse` shell tokenizer blocks destructive `rm`, force/main pushes, bad `gh pr merge` flags, obfuscated pipe-to-shell/exfil, hook tampering, net-new mocks, and secret leaks (`force_ask` on one-way doors). `anvil_security` audits OWASP AST sinks, prefix+entropy secrets, supply-chain pinning/slopsquatting, and OWASP Agentic MCP/skill poisoning (auto-merging `bandit`/`shellcheck`). |
 | **Evidence-Enforced UAT** | `anvil_uat` mechanically refuses `PASS` checks lacking fresh, non-empty, post-fix CLI/HTTP evidence files and checks EARS `REQ-*` traceability before writing `uat/UAT-LOG.md` and a `HEAD`-pinned receipt. |
 | **Clean-Room Ship & Upgrades** | `anvil_ship` verifies `HEAD`-pinned quality/security/UAT receipts, SemVer manifest parity, changelog generation, and isolated temp-dir clean-room install+doctor smoke tests. |
-| **Code-Truth Marketing** | `anvil_market` mechanically verifies `README.md`, `.agents/product-marketing.md`, and `llms.txt` claims, CLI flags, version numbers, links, SEO/AEO/GEO tags, and analytics instrumentation against actual code. |
+| **Public documentation** | `anvil_market` compares version labels, long options and event names with repository files. It checks relative links and reports missing HTML metadata. |
 | **Compounding Maintenance** | Out-of-repo SQLite WAL + FTS5 store (`$PLUGIN_DATA/state.sqlite`) retains `HEAD`-pinned receipts, secret-scrubbed context-relay handoffs, 3-strike doom-loop telemetry, `docs/solutions/` search, and Stage 6/7 → Stage 1 feedback. |
 
 ## Architecture & CLI
@@ -126,9 +130,22 @@ Use `scripts/run-mcp.sh` for stdio or `./bin/anvil mcp-http` for the local HTTP 
 
 Anvil supports synchronous tool discovery and calls. Clients can use the legacy initialization handshake or the [2026-07-28 per-request protocol](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning). On HTTP, let the SDK mirror the request version, method and tool name in headers. A browser Origin must match the local endpoint. HTTP 405 on an authorized event-stream probe means this server uses direct responses. It offers no background stream or subscriptions.
 
-### Verify documented options
+### Check public documentation
 
-The market audit checks standalone long options in Markdown against literal option names across project source. It excludes tests, UAT records and documentation directories. A reference in source cannot establish which subcommand accepts it. Framework-generated help may need a manual check. Confirm dynamic options with the installed CLI and keep concrete examples in the option descriptions.
+Run `anvil market init` to create `.agents/product-marketing.md` once. Fill in the target audience, claims and evidence. Run `anvil market audit` to check that file, `README.md` and `llms.txt` against the working directory.
+
+| What to write | What the static audit can check |
+| --- | --- |
+| A standalone long option in backticks, such as `--data-dir` | Exact spelling and case in scanned source, including Unicode. Generated `--help` may need a manual check. |
+| A line starting with `Version` or `Versión` followed by the release number | The full identifier, including prerelease and build suffixes, against readable manifests. Use `anvil ship version_sync` for a complete release check. |
+| A line like `` - event: `Export finished` `` in the marketing file | The exact quoted name in scanned source. An unrelated string with the same name can match. |
+| An inline Markdown link to a repository file or directory | Local existence relative to the document, including escaped parentheses and encoded spaces. Code samples, site routes, anchors and external URLs are outside this check. |
+
+The report includes `html_pages_checked`. Anvil looks for a nonempty title, description, Open Graph title and JSON-LD script in each eligible static HTML head. Check the structured data itself and any rendered content separately.
+
+Anvil scans Python, JavaScript, TypeScript, shell, PowerShell, Go, Rust, JSON, Lean and C/C++ files. It skips common test, UAT and documentation directories. Parsing is best effort. Event names must appear literally in source. Escaped or assembled strings and ambiguous syntax can lead to missed matches or false positives.
+
+Before publishing, run the documented commands against a clean install, observe event delivery in a test environment and retain reproducible benchmark results for performance claims. A passing audit alone cannot establish those outcomes.
 
 ### Check what will ship
 
@@ -188,13 +205,15 @@ Run `./bin/anvil doctor` from a checkout or the unpacked bundle, or call `anvil_
 
 On macOS and Linux, extract archives with a tool that preserves Unix permissions, such as `unzip`. Python's `ZipFile.extractall` drops the executable bits needed by the CLI and hook launchers.
 
+To build the packages, run `python3 scripts/build-dist.py` in a checkout. Verify the downloads with `(cd dist && shasum -a 256 -c SHA256SUMS.txt)`. Follow `dist/UPLOAD-GUIDE.md` for the setup and removal commands. Keep the extracted folder in place while its marketplace is registered.
+
 | Reported distribution | Runtime checks |
 | --- | --- |
 | `full` | CLI, local MCP and the selected host's hooks. A source checkout uses Antigravity hooks. |
 | `claude-plugin` | CLI, local MCP and Claude hooks in the `.plugin` and `.zip` archives |
 | `claude-desktop` | CLI and the MCP entry point in the `.mcpb` extension |
 | `chatgpt-plugin` | CLI and the skills bundled for local inspection |
-| `codex-mcp-plugin` | CLI and the local MCP entry point |
+| `codex-mcp-plugin` | CLI, local MCP and the `anvil-local` marketplace in the extracted ZIP. Codex may omit the marketplace in its installed cache. |
 
 The report marks checks for components an edition omits as `skipped` and explains why in `detail`. Missing required components fail the check. MCP and hook probes use temporary state. Doctor checks the retained SQLite database separately and leaves pending handoffs intact. See the [installation checks](#installation-checks) for host registration coverage.
 

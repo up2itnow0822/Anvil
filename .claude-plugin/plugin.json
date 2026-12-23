@@ -1,6 +1,6 @@
 {
   "name": "anvil",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Full-lifecycle engineering plugin: Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with deterministic quality, OWASP security, and release gates.",
   "author": {
     "name": "Bill Wilson",

@@ -18,6 +18,7 @@
 12. **Candidate identity and history:** Smoke tests on Git use the committed tree. Release notes identify their range. Local previews must retain access to the complete result. Never overwrite a saved decision when a title is reused.
 13. **Connected clients:** Keep complete results available through the same eight tools, including from a remote client with no host filesystem. Preserve handshake-based MCP alongside per-request discovery. Limit saved report reads to the selected Anvil data directory. Run the pinned official client against the packaged server on stdio and isolated loopback in the required packaged tools job.
 14. **Concurrent use:** Keep action requirements consistent across discovery, help and dispatch. Preserve every acknowledged UAT write across profiles sharing a checkout. Run the acceptance history tests on native Windows as well as POSIX. A consuming handoff read may claim a note only once.
+15. **Published claims:** Describe the limits of static checks in the CLI, MCP and runbooks. Keep evidence for installations, command behavior, event delivery and benchmarks separate. Each archive must include directions for that edition. Exercise Claude Code and Codex against the marketplaces shipped in their archives.
 
 ## Layout
 - `.antigravity-plugin/`, `.claude-plugin/`, `.cursor-plugin/` — platform manifests

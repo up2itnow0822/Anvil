@@ -125,7 +125,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     },
     {
         "name": "anvil_market",
-        "description": "Code-truth GTM/marketing verifier: audits README, .agents/product-marketing.md, llms.txt, CLI flags, version claims, links, SEO/AEO/GEO, analytics instrumentation; or initializes spine.",
+        "description": "Create a product marketing template or run static checks on documented options, version labels, local links, HTML metadata and event names. Confirm behavior, installations, event delivery and benchmarks separately.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,

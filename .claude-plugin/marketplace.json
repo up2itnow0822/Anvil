@@ -10,7 +10,7 @@
       "name": "anvil",
       "source": "./",
       "description": "Full-lifecycle engineering plugin (Research -> Maintain) with deterministic quality, security, UAT, ship, and GTM code-truth gates.",
-      "version": "1.6.0"
+      "version": "1.7.0"
     }
   ]
 }

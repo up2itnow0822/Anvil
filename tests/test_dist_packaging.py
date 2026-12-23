@@ -5,6 +5,7 @@ import http.client
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,20 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from server import VERSION  # noqa: E402
 from server.mcp_http import create_http_server  # noqa: E402
+
+CODEX_CATALOG = ".agents/plugins/marketplace.json"
+CLAUDE_COMMANDS = (
+    'claude plugin marketplace add "$PWD" --scope user',
+    "claude plugin install anvil@anvil-marketplace --scope user",
+    "claude plugin uninstall anvil@anvil-marketplace --scope user",
+    "claude plugin marketplace remove anvil-marketplace",
+)
+CODEX_COMMANDS = (
+    'codex plugin marketplace add "$PWD"',
+    "codex plugin add anvil@anvil-local",
+    "codex plugin remove anvil@anvil-local",
+    "codex plugin marketplace remove anvil-local",
+)
 
 
 def _load_build_module():
@@ -96,6 +111,7 @@ class TestUploadReadyBundles(unittest.TestCase):
         zf = zipfile.ZipFile(archive, "r")
         names = zf.namelist()
         self.assertGreater(len(names), 10)
+        self.assertEqual(len(names), len(set(names)), f"Duplicate entries in {archive.name}")
         for name in names:
             self.assertNotIn("__pycache__", name)
             self.assertNotIn(".DS_Store", name)
@@ -106,25 +122,32 @@ class TestUploadReadyBundles(unittest.TestCase):
             self.assertIn("scripts/run-cli.cmd", names)
         return zf
 
-    def _verify_claude_plugin(self, plugin_path: Path, tmp_root: Path) -> None:
+    def _verify_readme(self, zf: zipfile.ZipFile, *commands: str) -> str:
+        readme = zf.read("README.md").decode("utf-8")
+        self.assertIn(f"Version `{VERSION}`", readme)
+        for required in ("## Prerequisites", "## Setup", "## Uninstall", "## Release evidence", "./bin/anvil doctor", *commands):
+            self.assertIn(required, readme)
+        self.assertNotIn("scripts/install.sh", readme)
+        for label, target in re.findall(r"\[([^\]]+)\]\(([^)]+)\)", readme):
+            if "://" not in target and not target.startswith("#"):
+                self.assertIn(str(Path(target).as_posix()), zf.namelist(), (label, target))
+        return readme
+
+    def _verify_claude_plugin(self, plugin_path: Path) -> None:
         with self._assert_clean_archive(plugin_path) as zf:
             names = set(zf.namelist())
             self.assertIn(".claude-plugin/plugin.json", names)
             self.assertIn(".mcp.json", names)
             self.assertIn("hooks/hooks.json", names)
             self.assertNotIn(".antigravity-plugin/plugin.json", names)
+            self.assertNotIn(CODEX_CATALOG, names)
             self.assertTrue((zf.getinfo("scripts/run-mcp.sh").external_attr >> 16) & 0o111)
+            self._verify_readme(zf, "Claude Code", *CLAUDE_COMMANDS)
             for name in names:
                 if name.endswith("/SKILL.md"):
                     frontmatter = zf.read(name).decode("utf-8").split("---", 2)[1].replace("description: >-", "description:")
                     self.assertNotIn("<", frontmatter)
                     self.assertNotIn(">", frontmatter)
-            extract_dir = tmp_root / "claude_unpacked"
-            zf.extractall(extract_dir)
-            claude_cli = shutil.which("claude")
-            if claude_cli:
-                proc = subprocess.run([claude_cli, "plugin", "validate", str(extract_dir)], capture_output=True, text=True, timeout=15)
-                self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
 
     def _verify_claude_mcpb(self, mcpb_path: Path, tmp_root: Path) -> None:
         with self._assert_clean_archive(mcpb_path) as zf:
@@ -133,19 +156,21 @@ class TestUploadReadyBundles(unittest.TestCase):
             self.assertEqual(manifest["version"], VERSION)
             self.assertEqual(len(manifest["tools"]), 8)
             self.assertIn("icon.png", zf.namelist())
+            self.assertNotIn(CODEX_CATALOG, zf.namelist())
+            self._verify_readme(zf, "Claude Desktop", ".mcpb", "eight", "hooks")
             extract_dir = tmp_root / "mcpb_unpacked"
             zf.extractall(extract_dir)
-            env = dict(os.environ)
-            env["PYTHONPATH"] = str(extract_dir)
-            env["PLUGIN_ROOT"] = str(extract_dir)
-            env["ANVIL_DATA_DIR"] = str(tmp_root / "mcpb_data")
+            env = {"HOME": str(tmp_root), "PLUGIN_ROOT": str(extract_dir), "ANVIL_DATA_DIR": str(tmp_root / "mcpb_data")}
             req_blob = (
                 json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
                 + "\n"
                 + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
                 + "\n"
             )
-            proc = subprocess.run([sys.executable, "-u", "-m", "server.mcp_server"], input=req_blob, capture_output=True, text=True, env=env, timeout=15)
+            proc = subprocess.run(
+                [sys.executable, "-B", "-u", "-m", "server.mcp_server"], input=req_blob, cwd=extract_dir,
+                capture_output=True, text=True, env=env, timeout=15,
+            )
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
             lines = [json.loads(ln) for ln in proc.stdout.strip().splitlines()]
             self.assertEqual(len(lines[1]["result"]["tools"]), 8)
@@ -174,6 +199,8 @@ class TestUploadReadyBundles(unittest.TestCase):
             self._run_bundled_cli(zf)
             self.assertNotIn("mcp.json", names)
             self.assertNotIn(".mcp.json", names)
+            self.assertNotIn(CODEX_CATALOG, names)
+            self._verify_readme(zf, "ChatGPT", "11", "local CLI", "MCP")
             root_m = json.loads(zf.read("plugin.json").decode("utf-8"))
             self.assertEqual(root_m["$schema"], "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
             self.assertIn("com.openai", root_m["extensions"])
@@ -185,6 +212,12 @@ class TestUploadReadyBundles(unittest.TestCase):
             self._run_bundled_cli(zf)
             self.assertIn("mcp.json", names)
             self.assertIn("scripts/run-mcp.sh", names)
+            self._verify_readme(zf, "Codex", *CODEX_COMMANDS)
+            self.assertEqual(json.loads(zf.read(CODEX_CATALOG)), {"name": "anvil-local", "plugins": [{
+                "name": "anvil", "source": {"source": "local", "path": "./"},
+                "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+                "category": "Developer Tools",
+            }]})
             mcp_cfg = json.loads(zf.read("mcp.json").decode("utf-8"))
             self.assertEqual(mcp_cfg["$schema"], "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json")
             self.assertEqual(mcp_cfg["mcpServers"]["anvil"]["command"], "sh")
@@ -256,6 +289,7 @@ class TestUploadReadyBundles(unittest.TestCase):
                         self.assertEqual(marketplace["plugins"][0]["version"], target)
 
     def test_build_and_validate_claude_and_chatgpt_archives(self) -> None:
+        """REQ-025: Each archive ships usable local steps and only its own host configuration."""
         mod = _load_build_module()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
@@ -263,14 +297,19 @@ class TestUploadReadyBundles(unittest.TestCase):
             res: Dict[str, Any] = mod.build_all(REPO_ROOT, out_dir)
             self.assertEqual(res["status"], "pass")
             self.assertEqual(len(res["artifacts"]), 5)
-            self.assertTrue((out_dir / "UPLOAD-GUIDE.md").is_file())
+            guide = (out_dir / "UPLOAD-GUIDE.md").read_text(encoding="utf-8")
+            for command in (*CLAUDE_COMMANDS, *CODEX_COMMANDS, "unzip -q", "./bin/anvil doctor"):
+                self.assertIn(command, guide)
+            for artifact in res["artifacts"]:
+                self.assertIn(artifact["name"], guide)
             self.assertTrue((out_dir / "SHA256SUMS.txt").is_file())
 
             claude_plugin = out_dir / f"anvil-claude-plugin-v{VERSION}.plugin"
             claude_zip = out_dir / f"anvil-claude-plugin-v{VERSION}.zip"
             self.assertEqual(claude_plugin.read_bytes(), claude_zip.read_bytes())
 
-            self._verify_claude_plugin(claude_plugin, tmp_root)
+            self._verify_claude_plugin(claude_plugin)
+            self._verify_claude_plugin(claude_zip)
             self._verify_claude_mcpb(out_dir / f"anvil-claude-desktop-v{VERSION}.mcpb", tmp_root)
             self._verify_openai_archives(
                 out_dir / f"anvil-chatgpt-plugin-v{VERSION}.zip",

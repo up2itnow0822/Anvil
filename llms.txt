@@ -1,11 +1,14 @@
 # Anvil
 
-> Full-lifecycle engineering plugin (v1.6.0) for Antigravity, Claude Code, Cursor, and Codex covering Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with pure Python 3.9+ stdlib deterministic tools and hooks.
+> Full-lifecycle engineering plugin for Antigravity, Claude Code, Cursor, and Codex covering Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with Python 3.9+ standard library tools and hooks.
 
-## Install
+Version `1.7.0`
+
+## Install from a checkout
 - POSIX: `./scripts/install.sh --install --doctor`
 - Upgrade: `./scripts/install.sh --upgrade --doctor`
 - Windows: `.\scripts\install.ps1 -Action install -Target antigravity`
+- For packaged editions, use the README in the extracted folder.
 
 ## Docs
 - [README](README.md): Overview, CLI reference, and installation instructions.
@@ -19,6 +22,6 @@
 - `anvil_security`: OWASP Web/ASVS/Agentic static scanner, secret detector, and supply-chain audit.
 - `anvil_uat`: Black-box UAT, EARS traceability and evidence revalidation without rewriting the historical log.
 - `anvil_ship`: Six local release gates, source review inventory and optional verified ZIP, SemVer sync, complete changelog ranges and smoke checks on committed Git files. Independent clearance is separate.
-- `anvil_market`: Code-truth README/GTM claim, flag, version, SEO/AEO/GEO, and analytics verifier.
+- `anvil_market` checks literal options and event names, version labels, local links and static HTML metadata. Verify live events, benchmarks and installations separately.
 - `anvil_state`: Adaptive Tiny/Standard/Full sizing, SQLite WAL+FTS5 receipts, handoffs, searchable decisions, feedback pages and complete report retrieval by ID.
 - `anvil_doctor`: Plugin invariant, minimal-PATH, live MCP handshake, and hook contract verifier.

@@ -23,6 +23,7 @@ ARCHIVES = (
     ("chatgpt-plugin", ".zip"),
     ("codex-mcp-plugin", ".zip"),
 )
+CODEX_CATALOG = ".agents/plugins/marketplace.json"
 
 
 class TestDoctorDistributions(unittest.TestCase):
@@ -85,6 +86,17 @@ class TestDoctorDistributions(unittest.TestCase):
         self.assertIn(diagnostic.lower(), issues.lower(), result)
         return result
 
+    def test_bundled_readmes_pass_their_own_market_audit(self) -> None:
+        """REQ-025: Resolve links from the extracted folder using the shipped runtime."""
+        for (profile, suffix), bundle in self.bundles.items():
+            with self.subTest(archive=profile + suffix):
+                proc = self.run_cli(bundle, self.workspace / "readme-data", "market", "audit", cwd=bundle)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                result = json.loads(proc.stdout)
+                self.assertEqual(result["status"], "pass", result)
+                self.assertEqual(result["docs_checked"], ["README.md"])
+                self.assertEqual(result["findings"], [])
+
     def test_each_distribution_runs_its_applicable_probes(self) -> None:
         for (profile, suffix), bundle in self.bundles.items():
             with self.subTest(archive=profile + suffix):
@@ -122,6 +134,7 @@ class TestDoctorDistributions(unittest.TestCase):
             ("claude-desktop", ".mcpb", "manifest.json", "entry_point", None),
             ("chatgpt-plugin", ".zip", "skills/anvil-ship/SKILL.md", "anvil-ship", None),
             ("codex-mcp-plugin", ".zip", "mcp.json", "mcp.json", None),
+            ("codex-mcp-plugin", ".zip", CODEX_CATALOG, f"Missing {CODEX_CATALOG}", None),
         )
         for index, (profile, suffix, relative, diagnostic, replacement) in enumerate(cases, start=1):
             with self.subTest(archive=profile + suffix, file=relative):
@@ -138,6 +151,29 @@ class TestDoctorDistributions(unittest.TestCase):
                     path.unlink()
                 result = self.assert_rejected(bundle, diagnostic)
                 self.assertEqual(result["distribution"], profile)
+
+    def test_codex_marketplace_catalog_integrity(self) -> None:
+        """REQ-025: Check marketplace declarations in the standalone Codex bundle."""
+        bundle = self.workspace / "codex catalog checks"
+        shutil.copytree(self.bundles["codex-mcp-plugin", ".zip"], bundle)
+        catalog = bundle / CODEX_CATALOG
+        original = catalog.read_bytes()
+        damaged = json.loads(original)
+        damaged["plugins"][0]["source"]["path"] = "./missing/"
+        for content in (b"{", json.dumps(damaged).encode("utf-8")):
+            catalog.write_bytes(content)
+            self.assert_rejected(bundle, f"Invalid {CODEX_CATALOG}")
+        catalog.write_bytes(original)
+        status, result = self.doctor(bundle)
+        self.assertEqual(status, 0, result)
+
+    def test_codex_cache_does_not_require_marketplace_catalog(self) -> None:
+        """REQ-025: A host cache can contain just the plugin runtime."""
+        bundle = Path(self.env["HOME"]) / ".codex/plugins/cache/anvil-local/anvil" / "1.2.3"
+        shutil.copytree(self.bundles["codex-mcp-plugin", ".zip"], bundle)
+        (bundle / CODEX_CATALOG).unlink()
+        status, result = self.doctor(bundle)
+        self.assertEqual((status, result["distribution"]), (0, "codex-mcp-plugin"), result)
 
     def test_codex_checks_declarations_and_launchers_independently(self) -> None:
         bundle = self.workspace / "codex launch checks"

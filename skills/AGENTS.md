@@ -13,6 +13,7 @@ In review and relay guidance, distinguish an incomplete tool run from a clean re
 Specify which revision smoke exercises and where to read complete release notes. Guide maintainers through every feedback page, including shortened previews.
 Explain how to use a focused source map and how remote clients can retrieve all pages of a saved result without a local file.
 Give required fields in action examples. Explain how to resume a UAT run, preserve existing evidence and recover a complete handoff when a session shows an excerpt.
+In planning and launch guidance, distinguish static documentation checks from observing commands, installation, event delivery and benchmark results.
 
 ## Work Guidance
 Keep detailed workflow guidance out of the always-on rule file.
