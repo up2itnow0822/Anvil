@@ -11,6 +11,8 @@ Use this skill after `anvil-research` (or directly for well-understood `Standard
 
 ## Steps
 1. **Confirm Track (`Tiny` / `Standard` / `Full`):**
+   - Read `reasons` from `anvil_state(action="classify", task="<change>")`. The larger of staged and working-tree totals determines the line count. A replacement counts as a deletion and an addition.
+   - If `estimate_complete` is false, check the reason and supply the planned `files` and `estimated_loc`. Use zero only when you expect no line changes. Recheck the actual changes before review by omitting both inputs.
    - `Tiny`: No spec file; state the 1-line plan and move straight to `anvil-build`.
    - `Standard`: Concise implementation plan + acceptance criteria in chat or `GOAL.md`.
    - `Full`: Create/update `GOAL.md` (Ultimate Expression v1.0 criteria) AND concise `SPEC.md` with EARS-style requirement IDs (`REQ-001`, `REQ-002`, ...) so `anvil_uat(action="verify_ears")` can mechanically verify 100% traceability.

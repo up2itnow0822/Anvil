@@ -1,6 +1,6 @@
 # Product Marketing Spine: Anvil
 
-- **Version:** `1.7.0`
+- **Version:** `1.8.0`
 - **ICP:** Staff/principal engineers, AI-native founders, and product builders using Antigravity, Claude Code, Cursor, or Codex who want production-grade, secure, concise, easily upgradable software without mega-plugin token bloat.
 - **One-Line Positioning:** One plugin carries a project from research to maintenance with quality checks, acceptance evidence, shipping tools and documentation checks.
 - **Differentiation:** The same eight tools track regressions, connect acceptance evidence to a revision, exercise committed files and check public documentation. They run with the Python standard library.

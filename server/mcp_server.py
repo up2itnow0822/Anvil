@@ -6,7 +6,7 @@ import json
 import signal
 import sqlite3
 import sys
-from http.client import HTTPMessage
+from email.message import Message
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,11 +28,10 @@ from .mcp_protocol import (
     MODERN_PROTOCOL,
     SERVER_INFO,
     SUPPORTED_PROTOCOLS,
-    VERSION_KEY,
     modern_header_mismatch,
-    modern_metadata_error,
     modern_request,
     read_http_version,
+    read_modern_version,
     result_frame,
     rpc_error,
     unsupported_version,
@@ -141,13 +140,12 @@ def _dispatch_rpc(
 
 
 def _modern_error(
-    req_id: Any, method: str, params: dict, headers: Optional[HTTPMessage],
+    req_id: Any, method: str, params: dict, headers: Optional[Message],
 ) -> Optional[dict]:
-    metadata = params.get("_meta")
-    invalid = modern_metadata_error(metadata)
-    if invalid is not None:
-        return rpc_error(req_id, -32602, invalid)
-    version = metadata[VERSION_KEY]
+    try:
+        version = read_modern_version(params.get("_meta"))
+    except ValueError as exc:
+        return rpc_error(req_id, -32602, str(exc))
     if headers is not None:
         mismatch = modern_header_mismatch(headers, version, method, params)
         if mismatch is not None:
@@ -159,30 +157,29 @@ def _modern_error(
     return None
 
 
-def _valid_envelope(req: dict) -> bool:
-    return (
-        req.get("jsonrpc") == "2.0"
-        and isinstance(req.get("method"), str)
-        and ("id" not in req or valid_id(req["id"]))
-    )
+def _request_method(req: dict) -> Optional[str]:
+    method = req.get("method")
+    if req.get("jsonrpc") != "2.0" or not isinstance(method, str) or ("id" in req and not valid_id(req["id"])):
+        return None
+    return method
 
 
 def _handle_request(
-    req: Dict[str, Any], data_dir: Path, headers: Optional[HTTPMessage] = None,
+    req: Dict[str, Any], data_dir: Path, headers: Optional[Message] = None,
 ) -> Tuple[int, Optional[dict]]:
-    method = req.get("method")
-    req_id = req.get("id")
-    if not _valid_envelope(req):
+    method = _request_method(req)
+    if method is None:
         return 400, rpc_error(None, -32600, "Invalid Request")
 
+    req_id = req.get("id")
     version_header, error = read_http_version(headers, req_id) if headers is not None else (None, None)
     if error is not None:
         return 400, error
-    header_unsupported = version_header is not None and version_header not in SUPPORTED_PROTOCOLS
+    unsupported_header = version_header if version_header not in SUPPORTED_PROTOCOLS else None
 
     # No notification dispatches an engine or receives a JSON-RPC response.
     if "id" not in req:
-        return (400 if header_unsupported else 202), None
+        return (400 if unsupported_header is not None else 202), None
 
     raw_params = req.get("params")
     params = raw_params if isinstance(raw_params, dict) else {}
@@ -190,8 +187,8 @@ def _handle_request(
     error = _modern_error(req_id, method, params, headers) if modern else None
     if error is not None:
         return 400, error
-    if header_unsupported:
-        return 400, unsupported_version(req_id, version_header)
+    if unsupported_header is not None:
+        return 400, unsupported_version(req_id, unsupported_header)
     return _dispatch_rpc(method, req_id, params, data_dir, modern)
 
 

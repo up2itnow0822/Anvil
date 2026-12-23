@@ -27,6 +27,9 @@ class _AnvilHTTPServer(ThreadingHTTPServer):
         self.auth_token = auth_token
         super().__init__(addr, _MCPRequestHandler)
         bound_host, port = self.server_address[:2]
+        if not isinstance(bound_host, str):
+            self.server_close()
+            raise TypeError("Expected a text address from the TCP listener")
         bound_address = ip_address(bound_host)
         hosts = set() if bound_address.is_unspecified else {addr[0], bound_host}
         if bound_host == "127.0.0.1":
@@ -36,8 +39,14 @@ class _AnvilHTTPServer(ThreadingHTTPServer):
 
 
 class _MCPRequestHandler(BaseHTTPRequestHandler):
-    server: _AnvilHTTPServer
     protocol_version = "HTTP/1.1"
+
+    @property
+    def _anvil_server(self) -> _AnvilHTTPServer:
+        server = self.server
+        if not isinstance(server, _AnvilHTTPServer):
+            raise TypeError("Anvil's HTTP handler requires an Anvil server")
+        return server
 
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write(f"[anvil-mcp-http] {self.address_string()} - {format % args}\n")
@@ -46,7 +55,7 @@ class _MCPRequestHandler(BaseHTTPRequestHandler):
         if not super().parse_request():
             return False
         origins = self.headers.get_all("Origin", [])
-        if origins and (len(origins) != 1 or origins[0].strip(" \t").lower() not in self.server.allowed_origins):
+        if origins and (len(origins) != 1 or origins[0].strip(" \t").lower() not in self._anvil_server.allowed_origins):
             self._send_json(403, {"error": "Forbidden Origin"})
             return False
         return True
@@ -69,7 +78,7 @@ class _MCPRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _authorized(self) -> bool:
-        expected = getattr(self.server, "auth_token", "")
+        expected = self._anvil_server.auth_token
         if not expected:
             return True
         header = self.headers.get("Authorization", "")
@@ -132,7 +141,7 @@ class _MCPRequestHandler(BaseHTTPRequestHandler):
             err_code = -32700 if code == 400 else -32600
             self._send_json(code if code != 200 else 400, {"jsonrpc": "2.0", "id": None, "error": {"code": err_code, "message": "Invalid JSON-RPC request"}})
             return
-        status, resp = _handle_request(req, self.server.data_dir, self.headers)
+        status, resp = _handle_request(req, self._anvil_server.data_dir, self.headers)
         self._send_json(status, resp)
 
 

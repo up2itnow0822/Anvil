@@ -89,12 +89,19 @@ function Invoke-AnvilDoctor([string]$Root, [string]$State) {
   }
 }
 
+$ExcludedSourcePaths = @(
+  $DestDir
+  $DataDir
+  (Join-Path $SrcDir "dist")
+  (Join-Path $SrcDir "tests\analyzers\node_modules")
+)
+
 function Copy-AnvilFiles([string]$Source, [string]$Destination) {
   $Excluded = ".git", "__pycache__", ".pytest_cache", ".ruff_cache", "uat"
   [IO.Directory]::CreateDirectory($Destination) | Out-Null
   foreach ($Item in Get-ChildItem -LiteralPath $Source -Force) {
     if ($Item.Name -in $Excluded -or $Item.Name -like ".anvil-install-*" -or $Item.Name -like "*.pyc") { continue }
-    if ($Item.FullName -in @($DestDir, $DataDir) -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    if ($Item.FullName -in $ExcludedSourcePaths -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
     $Path = Join-Path $Destination $Item.Name
     if ($Item.PSIsContainer) { Copy-AnvilFiles $Item.FullName $Path }
     else { [IO.File]::Copy($Item.FullName, $Path) }

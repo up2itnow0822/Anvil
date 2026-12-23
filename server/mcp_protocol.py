@@ -5,7 +5,7 @@ import base64
 import binascii
 import math
 import re
-from http.client import HTTPMessage
+from email.message import Message
 from typing import Any, Dict, Optional, Tuple
 
 from . import VERSION
@@ -55,14 +55,14 @@ def unsupported_version(req_id: Any, requested: str) -> Dict[str, Any]:
     })
 
 
-def _modern_http_headers(version: Optional[str], headers: Optional[HTTPMessage]) -> bool:
+def _modern_http_headers(version: Optional[str], headers: Optional[Message]) -> bool:
     if version is not None:
         return version == MODERN_PROTOCOL
     return headers is not None and ("Mcp-Method" in headers or "Mcp-Name" in headers)
 
 
 def modern_request(
-    method: str, params: dict, root_meta: Any, version_header: Optional[str], headers: Optional[HTTPMessage],
+    method: str, params: dict, root_meta: Any, version_header: Optional[str], headers: Optional[Message],
 ) -> bool:
     metadata = params.get("_meta", {})
     return (
@@ -82,23 +82,25 @@ def _valid_progress_token(token: Any) -> bool:
     return valid_id(token) or (type(token) is float and math.isfinite(token))
 
 
-def modern_metadata_error(metadata: Any) -> Optional[str]:
+def read_modern_version(metadata: object) -> str:
+    """Validate per-request metadata and return the declared protocol version."""
     if not isinstance(metadata, dict):
-        return "Modern MCP requests require params._meta"
-    if not isinstance(metadata.get(VERSION_KEY), str) or not metadata[VERSION_KEY]:
-        return f"Metadata requires a nonempty {VERSION_KEY} string"
+        raise ValueError("Modern MCP requests require params._meta")
+    version = metadata.get(VERSION_KEY)
+    if not isinstance(version, str) or not version:
+        raise ValueError(f"Metadata requires a nonempty {VERSION_KEY} string")
     if not isinstance(metadata.get(CAPABILITIES_KEY), dict):
-        return f"Metadata requires a {CAPABILITIES_KEY} object"
+        raise ValueError(f"Metadata requires a {CAPABILITIES_KEY} object")
     if CLIENT_INFO_KEY in metadata and not _valid_client_info(metadata[CLIENT_INFO_KEY]):
-        return f"Metadata {CLIENT_INFO_KEY} requires name and version strings"
+        raise ValueError(f"Metadata {CLIENT_INFO_KEY} requires name and version strings")
     if LOG_LEVEL_KEY in metadata and metadata[LOG_LEVEL_KEY] not in _LOG_LEVELS:
-        return f"Metadata {LOG_LEVEL_KEY} must be a valid logging level"
+        raise ValueError(f"Metadata {LOG_LEVEL_KEY} must be a valid logging level")
     if "progressToken" in metadata and not _valid_progress_token(metadata["progressToken"]):
-        return "Metadata progressToken must be a string or integer"
-    return None
+        raise ValueError("Metadata progressToken must be a string or integer")
+    return version
 
 
-def _header_matches(headers: HTTPMessage, name: str, expected: Any, *, encoded: bool = False) -> bool:
+def _header_matches(headers: Message, name: str, expected: Any, *, encoded: bool = False) -> bool:
     values = headers.get_all(name, [])
     if len(values) != 1:
         return False
@@ -113,7 +115,7 @@ def _header_matches(headers: HTTPMessage, name: str, expected: Any, *, encoded: 
     return value == expected
 
 
-def modern_header_mismatch(headers: HTTPMessage, version: str, method: str, params: dict) -> Optional[str]:
+def modern_header_mismatch(headers: Message, version: str, method: str, params: dict) -> Optional[str]:
     for name, expected in ((VERSION_HEADER, version), ("Mcp-Method", method)):
         if not _header_matches(headers, name, expected):
             return name
@@ -126,7 +128,7 @@ def modern_header_mismatch(headers: HTTPMessage, version: str, method: str, para
     return None
 
 
-def read_http_version(headers: HTTPMessage, req_id: Any = None) -> Tuple[Optional[str], Optional[dict]]:
+def read_http_version(headers: Message, req_id: Any = None) -> Tuple[Optional[str], Optional[dict]]:
     values = headers.get_all(VERSION_HEADER, [])
     if not values:
         return None, None

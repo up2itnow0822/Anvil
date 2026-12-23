@@ -3,6 +3,8 @@
 Use Anvil to deliver concise, modifiable, secure, UAT-verified, and truth-marketed products end-to-end without ceremony bloat.
 
 ## 1. Adaptive 3-Track Sizing (Check First)
+- Use `anvil_state(action="classify", task="…")`. Omit `files` to measure Git changes. For a plan, supply `files` and `estimated_loc`. Check `reasons` when `estimate_complete` is false.
+- Use at least Standard for 3 files or 51 added and deleted lines, and Full for 8 files or 300 lines. Task wording can raise the track.
 - **Tiny** (`<=2` files, `<=50` LOC): skip extra docs; rely on active guardrails + fresh verification.
 - **Standard** (multi-file feature/refactor): brief plan, single-threaded build, `anvil_quality` + `anvil_security`, 1–2 fresh critics (`anvil-code-critic`, `anvil-security-auditor`), evidence-backed verification.
 - **Full** (new product/major release): all 7 stages (`anvil-research` → `anvil-plan` → `anvil-build` → `anvil-review` → `anvil-uat` → `anvil-ship` → `anvil-market` → `anvil-maintain`), anchored in `GOAL.md`, `SPEC.md`, `uat/UAT-LOG.md`, `.agents/product-marketing.md`, and `docs/solutions/`.

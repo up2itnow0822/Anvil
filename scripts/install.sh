@@ -132,18 +132,15 @@ copy_bundle() {
   trap 'exit 1' HUP INT TERM
   mkdir "$staging"
 
-  # Keep staging and previous workspace installs out of a source checkout's bundle.
+  # Prune generated paths and workspace installs before archiving. Tar exclude patterns
+  # can match a path suffix on some platforms, including nested dist directories.
   (
     cd "$SRC_DIR"
-    tar --exclude='.git' \
-        --exclude='.agents/plugins' \
-        --exclude='.anvil.install.*' \
-        --exclude='__pycache__' \
-        --exclude='.pytest_cache' \
-        --exclude='.ruff_cache' \
-        --exclude='*.pyc' \
-        --exclude='uat' \
-        -cf "$work_dir/bundle.tar" .
+    find . \( -path './dist' -o -path './tests/analyzers/node_modules' \
+        -o -name '.git' -o -path '*/.agents/plugins' -o -name '.anvil.install.*' \
+        -o -name '__pycache__' -o -name '.pytest_cache' -o -name '.ruff_cache' \
+        -o -name '*.pyc' -o -name 'uat' \) -prune -o -print0 > "$work_dir/bundle-files"
+    tar -cf "$work_dir/bundle.tar" --null --no-recursion -T "$work_dir/bundle-files"
   )
   tar -xf "$work_dir/bundle.tar" -C "$staging"
   rm -f "$work_dir/bundle.tar"

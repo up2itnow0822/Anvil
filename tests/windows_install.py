@@ -1,4 +1,4 @@
-"""Exercise the Windows installer and installed host adapters on native Windows."""
+"""Exercise the Windows installer and installed host adapters on native Windows (REQ-030)."""
 from __future__ import annotations
 
 import json
@@ -280,12 +280,32 @@ class WindowsInstallTests(unittest.TestCase):
         else:
             self.assertEqual(response, expected)
 
-    def _reject_incomplete_antigravity_upgrade(self, dest: Path, retained: tuple[Path, ...]) -> None:
-        source = self.project.parent / "incomplete source"
-        shutil.copytree(
-            REPO_ROOT, source,
-            ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", ".ruff_cache", "dist", "evidence"),
+    def _copy_source(self, name: str) -> Path:
+        return shutil.copytree(
+            REPO_ROOT, self.project.parent / name, ignore=shutil.ignore_patterns(
+                ".git", "__pycache__", ".pytest_cache", ".ruff_cache", "dist", "evidence", "node_modules",
+            ),
         )
+
+    def _source_with_generated_outputs(self) -> tuple[Path, dict[Path, bytes]]:
+        source = self._copy_source("source with generated outputs")
+        build = self._run([sys.executable, "-B", str(source / "scripts/build-dist.py")], "build installer fixture")
+        self.assertEqual(len(json.loads(build)["artifacts"]), 5)
+        dependency = source / "tests/analyzers/node_modules/dependency/index.js"
+        for path in (dependency, source / "assets/dist/keep.txt", source / "assets/node_modules/keep.txt"):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(path.name.encode())
+        return source, {path: path.read_bytes() for path in [*(source / "dist").iterdir(), dependency]}
+
+    def _check_generated_outputs(self, dest: Path, source: Path, generated: dict[Path, bytes]) -> None:
+        omitted = ("dist", "tests/analyzers/node_modules")
+        self.assertEqual([path for path in omitted if (dest / path).exists()], [])
+        for path in ("assets/dist/keep.txt", "assets/node_modules/keep.txt", "tests/analyzers/package-lock.json"):
+            self.assertEqual((dest / path).read_bytes(), (source / path).read_bytes(), path)
+        self.assertEqual({path: path.read_bytes() for path in generated}, generated)
+
+    def _reject_incomplete_antigravity_upgrade(self, dest: Path, retained: tuple[Path, ...]) -> None:
+        source = self._copy_source("incomplete source")
         rule_path = Path("rules") / "AGENTS.md"
         cli = Path("server") / "cli.py"
         before = {path: path.read_bytes() for path in (dest / rule_path, dest / cli, *retained)}
@@ -348,12 +368,15 @@ class WindowsInstallTests(unittest.TestCase):
         self.assertGreater(len(chunks), 1)
         self.assertCountEqual([row["file"] for row in json.loads("".join(chunks))["map"]], paths)
 
-    def _lifecycle(self, target: str) -> None:
+    def _lifecycle(self, target: str, source: Path = REPO_ROOT, generated: dict[Path, bytes] | None = None) -> None:
         install_rel, data_rel = HOST_PATHS[target]
         dest, data = self.home / install_rel, self.home / data_rel
-        self._install(target.capitalize(), "install")
+        self._install(target.capitalize(), "install", source=source)
         self.assertTrue(dest.is_dir(), dest)
         self.assertTrue(data.is_dir(), data)
+        if generated is not None:
+            with self.subTest(action="install"):
+                self._check_generated_outputs(dest, source, generated)
         marker = data / "keep during upgrade.txt"
         marker.write_text("retain this file", encoding="utf-8")
         old_bundle = dest / "previous bundle only.txt"
@@ -376,8 +399,11 @@ class WindowsInstallTests(unittest.TestCase):
             self._reject_incomplete_antigravity_upgrade(dest, (old_bundle, state, marker))
 
         saved_map = self._large_map(target, dest)
-        self._install(target, "upgrade")
+        self._install(target, "upgrade", source=source)
         self._read_map(target, dest, *saved_map)
+        if generated is not None:
+            with self.subTest(action="upgrade"):
+                self._check_generated_outputs(dest, source, generated)
         self.assertFalse(old_bundle.exists(), old_bundle)
         self.assertEqual(marker.read_text(encoding="utf-8"), "retain this file")
         feedback_list, *_ = self._mcp(target, dest, {"action": "feedback_list"}, *handoff)
@@ -393,7 +419,7 @@ class WindowsInstallTests(unittest.TestCase):
         self.assertEqual(state.read_bytes(), state_before_uninstall)
 
     def test_antigravity(self) -> None:
-        self._lifecycle("antigravity")
+        self._lifecycle("antigravity", *self._source_with_generated_outputs())
 
     def test_claude(self) -> None:
         self._lifecycle("claude")

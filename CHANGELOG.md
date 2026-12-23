@@ -2,6 +2,18 @@
 
 All notable changes to `anvil` are documented in this file.
 
+## [1.8.0] - 2026-12-23
+### Changed
+- `state classify` measures changed Git paths and added and deleted lines. It reports the reason for a track and flags incomplete estimates. Explicit file lists and zero estimates still work for plans.
+- The packaged CLI now checks Anvil itself in CI with locked Ruff, Pyright, Biome and ESLint. The job also checks compatibility with Python 3.9.
+
+### Fixed
+- A copy edit mentioning “author”, “launcher” or “capitalization” no longer triggers a larger track through a partial word match.
+- Full installations leave built archives and analyzer dependencies in the checkout.
+- A parent directory named `dist` no longer causes packages to lose their runtime and skills. The builder checks required components and imports the packaged runtime before replacing prior output.
+- The builder runs each edition’s doctor and rejects silent native launchers. Shell scripts retain Unix line endings on Windows checkouts and executable permissions in ZIPs.
+- An obstructed destination can no longer leave a mixture of old and new archives. A failed replacement restores prior outputs or reports where to recover them.
+
 ## [1.7.0] - 2026-12-23
 ### Changed
 - Each archive includes setup and removal instructions for its edition. The Codex ZIP includes its own local marketplace. Register the extracted directory and install `anvil@anvil-local`.

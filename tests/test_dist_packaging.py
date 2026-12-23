@@ -13,6 +13,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -38,7 +39,8 @@ CODEX_COMMANDS = (
 
 def _load_build_module():
     spec = importlib.util.spec_from_file_location("build_dist", REPO_ROOT / "scripts" / "build-dist.py")
-    assert spec and spec.loader
+    if spec is None or not isinstance(spec.loader, SourceFileLoader):
+        raise RuntimeError("Could not load scripts/build-dist.py as Python source")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -287,6 +289,103 @@ class TestUploadReadyBundles(unittest.TestCase):
                     if artifact == "claude-plugin":
                         marketplace = json.loads(archive.read(".claude-plugin/marketplace.json"))
                         self.assertEqual(marketplace["plugins"][0]["version"], target)
+
+    def _build_checkout(self, source: Path, output: Path) -> Dict[str, Any]:
+        built = _run_in_checkout(source, "scripts/build-dist.py", "--out-dir", str(output))
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        result = json.loads(built.stdout)
+        self.assertEqual(result["status"], "pass")
+        return result
+
+    def test_release_bytes_are_independent_of_checkout_path(self) -> None:
+        """REQ-031: Exclude generated paths inside the source and keep all outputs reproducible."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ordinary = _copy_build_source(root / "ordinary" / "checkout")
+            nested = _copy_build_source(root / "dist" / "checkout")
+            excluded = (
+                "server/dist/generated.py", "server/__pycache__/junk.pyc", "server/engines/junk.pyo",
+                "skills/anvil-plan/.DS_Store", "skills/anvil-plan/.git/generated.md",
+                "skills/anvil-ue/.ruff_cache/generated.md", "server/.pytest_cache/generated.py",
+            )
+            for relative in excluded:
+                path = nested / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"generated fixture\n")
+
+            expected = root / "ordinary release"
+            actual = root / "nested release"
+            ordinary_report = self._build_checkout(ordinary, expected)
+            nested_report = self._build_checkout(nested, actual)
+            names = {item["name"] for item in ordinary_report["artifacts"]}
+            self.assertEqual(len(names), 5)
+            self.assertEqual({item["name"] for item in nested_report["artifacts"]}, names)
+            for artifact in nested_report["artifacts"]:
+                with zipfile.ZipFile(artifact["path"]) as archive:
+                    self.assertIn("server/cli.py", archive.namelist())
+                    if not artifact["name"].endswith(".mcpb"):
+                        self.assertIn("skills/anvil-plan/SKILL.md", archive.namelist())
+                    self.assertTrue(set(excluded).isdisjoint(archive.namelist()))
+            outputs = names | {"UPLOAD-GUIDE.md", "SHA256SUMS.txt"}
+            self.assertEqual({path.name for path in expected.iterdir()}, outputs)
+            self.assertEqual({path.name for path in actual.iterdir()}, outputs)
+            for name in sorted(outputs):
+                with self.subTest(artifact=name):
+                    self.assertEqual((actual / name).read_bytes(), (expected / name).read_bytes())
+
+    def test_release_rejects_invalid_package_inputs_without_touching_destination(self) -> None:
+        """REQ-031: An incomplete or invalid edition must prevent all delivery."""
+        skills = ("build", "doctor", "maintain", "market", "plan", "relay", "research", "review", "ship", "uat", "ue")
+        missing = (
+            "assets/icon.png", "assets/logo.svg", "platform/claude/agents/anvil-scout.md",
+            "server/__init__.py", "server/engines/__init__.py", "server/cli.py", "server/mcp_server.py",
+            "server/mcp_http.py", "server/hook_engine.py", "server/state_db.py", "server/change_scope.py",
+            "server/engines/market_pages.py", "server/tool_inputs.py", "scripts/run-cli.sh",
+            "scripts/run-cli.cmd", "scripts/run-hook.cmd", "scripts/run-mcp.cmd", "scripts/run-python.cmd",
+            *(f"skills/anvil-{skill}/SKILL.md" for skill in skills),
+        )
+        invalid = [(relative, None) for relative in missing] + [
+            (".mcp.json", b"{"),
+            ("server/engines/market_pages.py", b""),
+            ("server/cli.py", b'"""CLI with its required entry point removed."""\n'),
+            ("server/mcp_http.py", b"def unrelated():\n    return 0\n"),
+            ("server/engines/edit_guard.py", b"def evaluate_file_mutation(*args):\n    return {}\n"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = _copy_build_source(root / "checkout")
+            expected = root / "control release"
+            existing = root / "existing release"
+            absent = root / "absent parent" / "new release"
+            self._build_checkout(source, expected)
+            shutil.copytree(expected, existing)
+            unrelated = existing / "unrelated.txt"
+            unrelated.write_bytes(b"keep\n")
+            snapshots = {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in existing.iterdir()}
+            for relative, replacement in invalid:
+                path = source / relative
+                saved = root / "saved input"
+                path.rename(saved)
+                try:
+                    if replacement is not None:
+                        path.write_bytes(replacement)
+                    for output in (absent, existing):
+                        with self.subTest(input=relative, output=output.name):
+                            outcome = _run_in_checkout(source, "scripts/build-dist.py", "--out-dir", str(output))
+                            self.assertNotEqual(outcome.returncode, 0, outcome.stdout)
+                            result = json.loads(outcome.stdout)
+                            self.assertEqual(result["status"], "error")
+                            self.assertIn(relative, result["error"].replace("\\", "/"))
+                            self.assertFalse(absent.parent.exists())
+                            self.assertEqual(
+                                {item.name: (item.read_bytes(), item.stat().st_mtime_ns) for item in existing.iterdir()},
+                                snapshots,
+                            )
+                finally:
+                    saved.replace(path)
+            self._build_checkout(source, root / "restored release")
+            for expected_path in expected.iterdir():
+                self.assertEqual((root / "restored release" / expected_path.name).read_bytes(), expected_path.read_bytes())
 
     def test_build_and_validate_claude_and_chatgpt_archives(self) -> None:
         """REQ-025: Each archive ships usable local steps and only its own host configuration."""

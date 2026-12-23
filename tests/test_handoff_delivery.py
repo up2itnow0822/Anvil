@@ -163,7 +163,8 @@ class TestHandoffDelivery(unittest.TestCase):
         self.cli("handoff_save", "--content", note)
         with ThreadPoolExecutor(6) as pool:
             jobs = [pool.submit(self.hook, host) for host in ("claude", "antigravity") * 2]
-            jobs.extend(pool.submit(method, "handoff_load") for method in (self.cli, self.mcp))
+            jobs.append(pool.submit(self.cli, "handoff_load"))
+            jobs.append(pool.submit(self.mcp, "handoff_load"))
             replies = [json.dumps(job.result()) for job in jobs]
         self.assertEqual(sum(note in reply for reply in replies), 1, replies)
         self.assertFalse(self.cli("status")["pending_handoff"])
@@ -179,9 +180,10 @@ class TestHandoffDelivery(unittest.TestCase):
                     match = re.search(r"result_id=([0-9a-f]{32})", rendered)
                     if length == 4000:
                         self.assertIsNone(match)
-                    else:
-                        self.assertIsNotNone(match)
-                        self.assert_handoff(self.recover(match.group(1)), note)
+                        continue
+                    if match is None:
+                        self.fail(f"{host} did not link the {length}-character handoff")
+                    self.assert_handoff(self.recover(match.group(1)), note)
 
     def test_direct_save_rejects_blank_and_nonstring_content(self) -> None:
         for arguments in ({}, {"content": None}, {"content": "\t \n"}):
@@ -195,7 +197,10 @@ class TestHandoffDelivery(unittest.TestCase):
         db.save_handoff(self.repo, "accepted", "Continue the review.")
         with self.assertRaisesRegex(ValueError, "content"):
             db.save_handoff(self.repo, "rejected", " ")
-        self.assertEqual(db.pop_handoff(self.repo)["conversation_id"], "accepted")
+        pending = db.pop_handoff(self.repo)
+        if pending is None:
+            self.fail("The accepted handoff should remain pending after a rejected save")
+        self.assertEqual(pending["conversation_id"], "accepted")
         self.assertIsNone(db.pop_handoff(self.repo))
 
     def test_tied_timestamps_use_newest_id_within_the_repository(self) -> None:
@@ -212,7 +217,10 @@ class TestHandoffDelivery(unittest.TestCase):
         self.assertEqual(self.mcp("handoff_load")["handoff"]["conversation_id"], "second")
         self.assertEqual(self.cli("handoff_load")["handoff"]["conversation_id"], "first")
         self.assertEqual(self.cli("handoff_load"), {"found": False, "handoff": None})
-        self.assertEqual(db.pop_handoff(other_repo)["conversation_id"], "third")
+        unrelated = db.pop_handoff(other_repo)
+        if unrelated is None:
+            self.fail("The handoff in the other repository should remain pending")
+        self.assertEqual(unrelated["conversation_id"], "third")
 
     def test_long_scrubbed_unicode_note_round_trips_beyond_ten_thousand_characters(self) -> None:
         prefix = 'Reprendre le dossier "資料" 📝.\n' * 440
@@ -252,7 +260,8 @@ class TestHandoffDelivery(unittest.TestCase):
                 self.assertIn("Active GOAL.md", context)
                 self.assertLessEqual(len(context), 4600)
                 match = re.search(r"anvil_state action=result_read result_id=([0-9a-f]{32})", context)
-                self.assertIsNotNone(match, context[-500:])
+                if match is None:
+                    self.fail(f"{host} did not link to the complete handoff: {context[-500:]}")
                 self.assertEqual(self.recover(match.group(1)), full_report)
                 self.assertEqual(self.hook(host), base_output)
 

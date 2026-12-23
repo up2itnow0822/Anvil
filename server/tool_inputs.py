@@ -146,8 +146,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
                 "action": {"type": "string", "enum": ["classify", "status", "record_receipt", "handoff_save", "handoff_load", "solution_add", "solution_search", "feedback_add", "feedback_list", "result_read"]},
                 "cwd": {"type": "string"},
                 "task": {"type": "string"},
-                "files": {"type": "array", "description": "Files to classify. Omit to use Git changes.", "items": {"type": "string"}},
-                "estimated_loc": {"type": "integer", "minimum": 0, "description": "Estimated changed lines for classify."},
+                "files": {"type": "array", "description": "Planned files (CLI --files), counted without reading them. Omit to measure Git changes, including new files.", "items": {"type": "string"}},
+                "estimated_loc": {"type": "integer", "minimum": 0, "description": "Line estimate (CLI --estimated-loc), including zero. Omit with no file list to count additions and deletions. Check estimate_complete and reasons."},
                 "stage": {"type": "string", "description": "Manual receipt stage, such as plan or research. Engine stages are reserved."},
                 "status": {"type": "string"},
                 "summary": {"type": "string"},
@@ -277,7 +277,10 @@ def _normalize(key: str, value: Any, field: dict) -> Any:
 
 def validate_action_inputs(tool: str, args: dict) -> None:
     """Check the action's required fields, including for direct engine calls."""
-    keys = ACTION_REQUIREMENTS.get(tool, {}).get(args.get("action"), ())
+    action = args.get("action")
+    if not isinstance(action, str):
+        return
+    keys = ACTION_REQUIREMENTS.get(tool, {}).get(action, ())
     for key in keys:
         if key not in args:
             raise ValueError(f"Missing required argument: {key}")

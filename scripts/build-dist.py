@@ -9,17 +9,32 @@ import os
 import shutil
 import stat
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-from scripts._dist_docs import CHATGPT, CLAUDE, CODEX, DESKTOP, readme, upload_guide  # noqa: E402
-from server import VERSION  # noqa: E402
-from server.engines.doctor_layout import CODEX_CATALOG_FILE, CODEX_MARKETPLACE  # noqa: E402
-from server.engines.version_sync import sync_versions  # noqa: E402
-from server.mcp_server import TOOL_SPECS  # noqa: E402
+try:
+    from scripts._dist_docs import CHATGPT, CLAUDE, CODEX, DESKTOP, readme, upload_guide
+    from scripts._dist_outputs import publish_outputs
+    from scripts._dist_validate import RuntimeFingerprint, validate_archive
+    from server import VERSION
+    from server.engines.doctor_layout import CODEX_CATALOG_FILE, CODEX_MARKETPLACE
+    from server.engines.version_sync import sync_versions
+    from server.tool_inputs import TOOL_SPECS
+except (ImportError, OSError, SyntaxError) as exc:
+    if __name__ != "__main__":
+        raise
+    if isinstance(exc, ImportError) and exc.name:
+        module_path = exc.name.replace(".", "/")
+        module_path += "/__init__.py" if exc.name == "server" else ".py"
+        message = f"Cannot load {module_path}: {exc}"
+    else:
+        message = f"Cannot load release builder inputs: {exc}"
+    sys.stdout.write(json.dumps({"status": "error", "error": message}, indent=2) + "\n")
+    raise SystemExit(1)
 
 SKIP_PARTS = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".git", ".DS_Store", "dist"})
 FIXED_ZIP_TIME = (2026, 12, 13, 0, 0, 0)
@@ -36,15 +51,20 @@ def _iter_tree(root: Path, rel_paths: Iterable[str]) -> List[Tuple[str, Path]]:
     collected: List[Tuple[str, Path]] = []
     for rel in rel_paths:
         target = root / rel
-        if not target.exists():
-            continue
-        if target.is_file():
+        if not rel.endswith("/"):
+            if not target.is_file():
+                raise ValueError(f"Missing release source file {rel}")
             collected.append((rel, target))
             continue
+        if not target.is_dir():
+            raise ValueError(f"Missing release source directory {rel}")
         for child in sorted(target.rglob("*")):
-            if child.is_dir() or any(p in SKIP_PARTS for p in child.parts) or child.suffix in (".pyc", ".pyo"):
+            relative = child.relative_to(root)
+            if SKIP_PARTS.intersection(relative.parts) or child.suffix in (".pyc", ".pyo") or child.is_dir():
                 continue
-            collected.append((child.relative_to(root).as_posix(), child))
+            if not child.is_file():
+                raise ValueError(f"Invalid release source file {relative.as_posix()}")
+            collected.append((relative.as_posix(), child))
     return collected
 
 
@@ -59,8 +79,13 @@ def _write_zip_entry(zf: zipfile.ZipFile, arcname: str, data: bytes, mode: int =
 def _add_files(zf: zipfile.ZipFile, root: Path, rel_paths: Iterable[str]) -> None:
     for arcname, src in _iter_tree(root, rel_paths):
         st_mode = stat.S_IMODE(os.stat(src).st_mode)
-        mode = 0o755 if (st_mode & 0o111) else 0o644
-        _write_zip_entry(zf, arcname, src.read_bytes(), mode=mode)
+        data = src.read_bytes()
+        shell = arcname == "bin/anvil" or (arcname.startswith("scripts/") and arcname.endswith(".sh"))
+        if shell and b"\r\n" in data:
+            raise ValueError(f"{arcname} requires LF line endings")
+        # Windows checkouts do not expose POSIX executable bits.
+        mode = 0o755 if (st_mode & 0o111) or (os.name == "nt" and shell) else 0o644
+        _write_zip_entry(zf, arcname, data, mode=mode)
 
 
 def _json_bytes(obj: Dict[str, Any]) -> bytes:
@@ -179,9 +204,9 @@ def _build_claude_plugin(root: Path, out_dir: Path) -> List[Path]:
         ".mcp.json",
         "hooks/hooks.json",
         "rules/AGENTS.md",
-        "skills",
-        "platform/claude/agents",
-        "server",
+        "skills/",
+        "platform/claude/agents/",
+        "server/",
         "bin/anvil",
         "scripts/_find_python.sh",
         "scripts/run-mcp.sh",
@@ -207,7 +232,7 @@ def _build_claude_plugin(root: Path, out_dir: Path) -> List[Path]:
 def _build_claude_mcpb(root: Path, out_dir: Path) -> Path:
     mcpb_path = out_dir / f"anvil-claude-desktop-v{VERSION}.mcpb"
     entries = [
-        "server",
+        "server/",
         "bin/anvil",
         "scripts/_find_python.sh",
         "scripts/run-mcp.sh",
@@ -220,8 +245,7 @@ def _build_claude_mcpb(root: Path, out_dir: Path) -> Path:
     with zipfile.ZipFile(mcpb_path, "w") as zf:
         _write_zip_entry(zf, "manifest.json", _json_bytes(_mcpb_manifest()))
         icon_src = root / "assets" / "icon.png"
-        if icon_src.is_file():
-            _write_zip_entry(zf, "icon.png", icon_src.read_bytes())
+        _write_zip_entry(zf, "icon.png", icon_src.read_bytes())
         _add_files(zf, root, entries)
         _write_zip_entry(zf, "README.md", readme(DESKTOP, VERSION))
     return mcpb_path
@@ -232,8 +256,8 @@ def _build_chatgpt_bundle(root: Path, out_dir: Path, include_mcp: bool) -> Path:
     out_path = out_dir / f"anvil-{edition}-v{VERSION}.zip"
     entries = [
         "rules/AGENTS.md",
-        "skills",
-        "server",
+        "skills/",
+        "server/",
         "bin/anvil",
         "scripts/_find_python.sh",
         "scripts/run-cli.sh",
@@ -269,6 +293,38 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _build_release(root: Path, stage: Path, dest: Path) -> Dict[str, Any]:
+    archives = [(path, CLAUDE) for path in _build_claude_plugin(root, stage)]
+    archives.extend((
+        (_build_claude_mcpb(root, stage), DESKTOP),
+        (_build_chatgpt_bundle(root, stage, include_mcp=False), CHATGPT),
+        (_build_chatgpt_bundle(root, stage, include_mcp=True), CODEX),
+    ))
+    artifacts = []
+    verified_runtimes: set[RuntimeFingerprint] = set()
+    verified_archives: set[Tuple[str, str]] = set()
+    for path, edition in archives:
+        digest = _sha256_file(path)
+        key = (edition, digest)
+        if key not in verified_archives:
+            validate_archive(path, edition, verified_runtimes)
+            verified_archives.add(key)
+        artifacts.append({
+            "name": path.name, "path": str(dest / path.name), "bytes": path.stat().st_size, "sha256": digest,
+        })
+
+    guide = stage / "UPLOAD-GUIDE.md"
+    guide.write_text(upload_guide(VERSION), encoding="utf-8")
+    sums = stage / "SHA256SUMS.txt"
+    sums.write_text("".join(f"{item['sha256']}  {item['name']}\n" for item in artifacts), encoding="utf-8")
+
+    publish_outputs([path for path, _ in archives] + [guide, sums], dest)
+    return {
+        "status": "pass", "version": VERSION, "out_dir": str(dest), "artifacts": artifacts,
+        "guide": str(dest / guide.name), "checksums": str(dest / sums.name),
+    }
+
+
 def build_all(root: Path = REPO_ROOT, out_dir: Optional[Path] = None) -> Dict[str, Any]:
     check = sync_versions(root)
     versions = check["versions"]
@@ -291,32 +347,12 @@ def build_all(root: Path = REPO_ROOT, out_dir: Optional[Path] = None) -> Dict[st
             ),
             "versions": versions,
         }
-    dest = (out_dir or (root / "dist")).resolve()
-    dest.mkdir(parents=True, exist_ok=True)
-    artifacts: List[Path] = []
-    artifacts.extend(_build_claude_plugin(root, dest))
-    artifacts.append(_build_claude_mcpb(root, dest))
-    artifacts.append(_build_chatgpt_bundle(root, dest, include_mcp=False))
-    artifacts.append(_build_chatgpt_bundle(root, dest, include_mcp=True))
-
-    guide_path = dest / "UPLOAD-GUIDE.md"
-    guide_path.write_text(upload_guide(VERSION), encoding="utf-8")
-
-    checksum_lines = [f"{_sha256_file(p)}  {p.name}" for p in artifacts]
-    sums_path = dest / "SHA256SUMS.txt"
-    sums_path.write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
-
-    return {
-        "status": "pass",
-        "version": VERSION,
-        "out_dir": str(dest),
-        "artifacts": [
-            {"name": p.name, "path": str(p), "bytes": p.stat().st_size, "sha256": _sha256_file(p)}
-            for p in artifacts
-        ],
-        "guide": str(guide_path),
-        "checksums": str(sums_path),
-    }
+    try:
+        dest = (out_dir or (root / "dist")).resolve()
+        with tempfile.TemporaryDirectory(prefix="anvil-release-") as temp:
+            return _build_release(root, Path(temp), dest)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return {"status": "error", "error": str(exc), "versions": versions}
 
 
 def main(argv: Optional[List[str]] = None) -> int:

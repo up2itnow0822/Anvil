@@ -61,6 +61,10 @@ jobs:
         run: python -W error::ResourceWarning -m unittest discover -s tests -p test_uat_history.py -v
       - name: Verify committed retry paths on Windows
         run: python -W error::ResourceWarning -m unittest discover -s tests -p test_uat_recovery.py -v
+      - name: Verify planning with Windows Git paths
+        run: python -W error::ResourceWarning -m unittest discover -s tests -p "test_change*.py" -v
+      - name: Verify packaged launchers and release recovery on Windows
+        run: python -W error::ResourceWarning -m unittest discover -s tests -p test_dist_outputs.py -v
 
   host-install:
     name: Install in ${{ matrix.host }}
@@ -128,7 +132,7 @@ jobs:
           tools="$RUNNER_TEMP/analyzers"
           mkdir "$tools"
           cp tests/analyzers/package*.json "$tools/"
-          npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund
+          (cd "$tools" && npm ci --ignore-scripts --no-audit --no-fund)
           python3 -m venv "$tools/python"
           "$tools/python/bin/python" -m pip install --no-deps --only-binary=:all: --require-hashes -r tests/analyzers/ruff-linux.txt
       - name: Run installed analyzer regressions offline
@@ -142,6 +146,43 @@ jobs:
             /usr/bin/env -i HOME="$RUNNER_TEMP/home" PATH="$tools/node_modules/.bin:$tools/python/bin:$PATH" \
             ANVIL_BIN="$RUNNER_TEMP/plugin/bin/anvil" TMPDIR="$RUNNER_TEMP" \
             /usr/bin/python3 -W error::ResourceWarning tests/quality_tools.py -v
+      - name: Run packaged self-quality with the locked analyzers offline
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/analyzers"
+          home=$(mktemp -d "$RUNNER_TEMP/self-quality-home.XXXXXXXX")
+          report="$RUNNER_TEMP/self-quality.json"
+          head=$(git rev-parse HEAD)
+          tree=$(git rev-parse 'HEAD^{tree}')
+          printf 'Source SHA %s\nSource tree %s\n' "$head" "$tree"
+          before=$(git status --porcelain=v1 --untracked-files=all)
+          test -z "$before"
+
+          status=0
+          sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            /usr/bin/env -i HOME="$home" PATH="$tools/node_modules/.bin:$tools/python/bin:$PATH" \
+            TMPDIR="$RUNNER_TEMP" \
+            "$RUNNER_TEMP/plugin/bin/anvil" --cwd "$PWD" --data-dir "$home/data" quality --scope full \
+            > "$report" || status=$?
+          cat "$report"
+          printf 'Packaged quality exit %s\n' "$status"
+
+          after=$(git status --porcelain=v1 --untracked-files=all)
+          test -z "$after"
+          test "$(git rev-parse HEAD)" = "$head"
+          jq -e --arg head "$head" '
+            .status == "pass" and .scope == "full" and .head_sha == $head and .files_scanned > 0
+            and .findings == [] and .legacy_debt == []
+            and (.tier1_runs | all(.ruff, .eslint, .biome, .pyright;
+              .status == "complete" and .completed_batches > 0 and .submitted_files > 0))
+            and (.tier1_runs.tsc | .status == "complete" or
+              (.status == "skipped" and .reason == "no tsconfig.json"))
+          ' "$report"
+          test "$status" -eq 0
+          # Keep APIs available to the oldest supported interpreter.
+          sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            /usr/bin/env -i HOME="$home" PATH="$tools/node_modules/.bin:$PATH" TMPDIR="$RUNNER_TEMP" \
+            "$tools/node_modules/.bin/pyright" --pythonversion 3.9 server tests scripts
       - name: Exercise the packaged MCP server with the official client
         shell: bash
         run: |

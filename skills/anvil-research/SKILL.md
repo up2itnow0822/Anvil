@@ -11,7 +11,8 @@ Use this skill before committing to architecture on `Standard` or `Full` work. S
 
 ## Steps
 1. **Classify scope & check institutional memory:**
-   - Call `anvil_state(action="classify", task="<user request>")` to confirm `Tiny` vs `Standard` vs `Full`.
+   - Call `anvil_state(action="classify", task="<user request>")` to size the current Git changes. Describe the actual task. The classifier considers whole terms such as “API” and “launch” alongside file and line counts.
+   - For upcoming work, pass the planned `files` and `estimated_loc`. The classifier counts those paths without reading them. With only a list, it uses the task and file count and marks the line estimate incomplete.
    - Call `anvil_state(action="solution_search", query="<domain keywords>")` and `anvil_state(action="feedback_list")` so past fixes and open Stage 6/7 feedback inform Stage 1.
 2. **Map existing codebase (if brownfield):**
    - Call `anvil_map` to read the ranked structural repo-map, import hubs, and active DOX `AGENTS.md` chain.

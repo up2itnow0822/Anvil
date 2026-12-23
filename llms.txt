@@ -2,7 +2,7 @@
 
 > Full-lifecycle engineering plugin for Antigravity, Claude Code, Cursor, and Codex covering Research, Plan, Build, Review, UAT, Ship, Market, and Maintain with Python 3.9+ standard library tools and hooks.
 
-Version `1.7.0`
+Version `1.8.0`
 
 ## Install from a checkout
 - POSIX: `./scripts/install.sh --install --doctor`

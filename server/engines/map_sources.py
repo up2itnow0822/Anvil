@@ -140,7 +140,7 @@ def _python_package_targets(
     names: List[ast.alias], base: str, current: str, known: Set[str], packages: Dict[str, PythonPackage],
 ) -> Set[str]:
     package = _python_target(base, known)
-    if package == f"{base}.py":
+    if package is not None and package == f"{base}.py":
         return {package}
     # Relative imports in an initializer can create the package bindings.
     bindings = packages[package].bindings if package in packages and package != current else set()
