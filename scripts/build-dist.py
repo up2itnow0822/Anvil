@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build upload-ready plugin archives for Claude (Cowork/Code/Desktop) and ChatGPT/Codex."""
+"""Build Anvil's Claude, ChatGPT skills and Codex release archives."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,9 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from scripts._dist_docs import CHATGPT, CLAUDE, CODEX, DESKTOP, readme, upload_guide  # noqa: E402
 from server import VERSION  # noqa: E402
+from server.engines.doctor_layout import CODEX_CATALOG_FILE, CODEX_MARKETPLACE  # noqa: E402
 from server.engines.version_sync import sync_versions  # noqa: E402
 from server.mcp_server import TOOL_SPECS  # noqa: E402
 
@@ -192,12 +194,12 @@ def _build_claude_plugin(root: Path, out_dir: Path) -> List[Path]:
         "scripts/run-python.cmd",
         "assets/logo.svg",
         "assets/icon.png",
-        "README.md",
         "LICENSE",
         "CHANGELOG.md",
     ]
     with zipfile.ZipFile(zip_path, "w") as zf:
         _add_files(zf, root, entries)
+        _write_zip_entry(zf, "README.md", readme(CLAUDE, VERSION))
     shutil.copyfile(zip_path, plugin_path)
     return [plugin_path, zip_path]
 
@@ -212,7 +214,6 @@ def _build_claude_mcpb(root: Path, out_dir: Path) -> Path:
         "scripts/run-mcp-http.sh",
         "scripts/run-cli.sh",
         "assets/logo.svg",
-        "README.md",
         "LICENSE",
         "CHANGELOG.md",
     ]
@@ -222,12 +223,13 @@ def _build_claude_mcpb(root: Path, out_dir: Path) -> Path:
         if icon_src.is_file():
             _write_zip_entry(zf, "icon.png", icon_src.read_bytes())
         _add_files(zf, root, entries)
+        _write_zip_entry(zf, "README.md", readme(DESKTOP, VERSION))
     return mcpb_path
 
 
 def _build_chatgpt_bundle(root: Path, out_dir: Path, include_mcp: bool) -> Path:
-    suffix = "codex-mcp-plugin" if include_mcp else "chatgpt-plugin"
-    out_path = out_dir / f"anvil-{suffix}-v{VERSION}.zip"
+    edition = CODEX if include_mcp else CHATGPT
+    out_path = out_dir / f"anvil-{edition}-v{VERSION}.zip"
     entries = [
         "rules/AGENTS.md",
         "skills",
@@ -237,7 +239,6 @@ def _build_chatgpt_bundle(root: Path, out_dir: Path, include_mcp: bool) -> Path:
         "scripts/run-cli.sh",
         "assets/logo.svg",
         "assets/icon.png",
-        "README.md",
         "LICENSE",
         "CHANGELOG.md",
     ]
@@ -254,31 +255,10 @@ def _build_chatgpt_bundle(root: Path, out_dir: Path, include_mcp: bool) -> Path:
         _write_zip_entry(zf, ".codex-plugin/plugin.json", _json_bytes(_codex_compat_manifest(include_mcp)))
         if include_mcp:
             _write_zip_entry(zf, "mcp.json", _json_bytes(_codex_mcp_config()))
+            _write_zip_entry(zf, CODEX_CATALOG_FILE, _json_bytes(CODEX_MARKETPLACE))
         _add_files(zf, root, entries)
+        _write_zip_entry(zf, "README.md", readme(edition, VERSION))
     return out_path
-
-
-def _upload_guide_text() -> str:
-    return f"""# Anvil v{VERSION} — Upload-Ready Bundles for Claude & ChatGPT
-
-## 1. Claude Surfaces
-- **Claude Cowork / Claude Desktop (Full Plugin — Skills + Subagents + Hooks + MCP):**
-  Upload `anvil-claude-plugin-v{VERSION}.plugin` (or `.zip`) via **Claude Desktop → Customize → Plugins → Add → Upload plugin**.
-- **Claude Desktop (One-Click Local MCP Extension — All 8 Deterministic Tools):**
-  Double-click or drag-and-drop `anvil-claude-desktop-v{VERSION}.mcpb` into Claude Desktop (**Settings → Extensions**). Uses pure Python 3.9+ stdlib with zero pip/npm packages or API keys.
-- **Claude Code CLI:**
-  Unzip `anvil-claude-plugin-v{VERSION}.zip` and run `claude plugin validate <dir>` or install via `/plugin marketplace add`.
-- **Claude.ai Web (Remote MCP Connector, optional):**
-  Run `ANVIL_MCP_TOKEN=<secret> anvil mcp-http --port 8765`, expose `/mcp` over HTTPS (e.g., Cloudflare Tunnel), and add the HTTPS URL under **Settings → Connectors**.
-
-## 2. ChatGPT & OpenAI Codex Surfaces
-- **ChatGPT Web / Workspace / OpenAI Developer Portal (Skills + Portable Stdlib Toolkit):**
-  Upload `anvil-chatgpt-plugin-v{VERSION}.zip` via **ChatGPT → Plugins → Upload plugin** (or OpenAI Platform Plugins portal). Conforms to Agent Plugins 1.0 (`plugin.json` + `extensions.com.openai`) + `.codex-plugin/plugin.json` and intentionally omits local-only `stdio` MCP entries so web validation passes cleanly.
-- **ChatGPT Web (Live 8-Tool Remote MCP Connector, optional):**
-  Run `ANVIL_MCP_TOKEN=<secret> anvil mcp-http --port 8765`, expose `https://<your-domain>/mcp` over HTTPS, and connect it in **ChatGPT → Settings → Plugins/Connectors → Custom MCP Connector** with Bearer auth.
-- **OpenAI Codex CLI / IDE (Full Skills + Local Stdio MCP Server):**
-  Upload or unpack `anvil-codex-mcp-plugin-v{VERSION}.zip` (includes `mcp.json` wired to `./scripts/run-mcp.sh`).
-"""
 
 
 def _sha256_file(path: Path) -> str:
@@ -320,7 +300,7 @@ def build_all(root: Path = REPO_ROOT, out_dir: Optional[Path] = None) -> Dict[st
     artifacts.append(_build_chatgpt_bundle(root, dest, include_mcp=True))
 
     guide_path = dest / "UPLOAD-GUIDE.md"
-    guide_path.write_text(_upload_guide_text(), encoding="utf-8")
+    guide_path.write_text(upload_guide(VERSION), encoding="utf-8")
 
     checksum_lines = [f"{_sha256_file(p)}  {p.name}" for p in artifacts]
     sums_path = dest / "SHA256SUMS.txt"
@@ -340,7 +320,7 @@ def build_all(root: Path = REPO_ROOT, out_dir: Optional[Path] = None) -> Dict[st
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Build upload-ready Claude and ChatGPT plugin bundles")
+    parser = argparse.ArgumentParser(description="Build Anvil plugin bundles and local setup instructions")
     parser.add_argument("--out-dir", default=None, help="Output directory (default ./dist)")
     ns = parser.parse_args(argv)
     out = Path(ns.out_dir) if ns.out_dir else None

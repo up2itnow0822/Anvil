@@ -14,6 +14,12 @@ CLAUDE = "claude-plugin"
 DESKTOP = "claude-desktop"
 CHATGPT = "chatgpt-plugin"
 CODEX = "codex-mcp-plugin"
+CODEX_CATALOG_FILE = ".agents/plugins/marketplace.json"
+CODEX_MARKETPLACE = {"name": "anvil-local", "plugins": [{
+    "name": "anvil", "source": {"source": "local", "path": "./"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Developer Tools",
+}]}
 TOOL_NAMES = {spec["name"] for spec in TOOL_SPECS}
 DIRECT_COMMANDS = {"bin/anvil", "scripts/run-cli.sh", "scripts/run-hook.sh", "scripts/install.sh"}
 SKILLS = ("build", "doctor", "maintain", "market", "plan", "relay", "research", "review", "ship", "uat", "ue")
@@ -50,13 +56,13 @@ def distribution(root: Path) -> str:
         return CLAUDE
     if (root / "manifest.json").exists() or (root / "icon.png").exists():
         return DESKTOP
-    if (root / "plugin.json").exists() or (root / ".codex-plugin").exists():
+    if any((root / p).exists() for p in ("plugin.json", ".codex-plugin", CODEX_CATALOG_FILE)):
         return _openai_distribution(root)
     return FULL
 
 
 def _openai_distribution(root: Path) -> str:
-    if any((root / p).exists() for p in ("mcp.json", "scripts/run-mcp.sh", "scripts/run-mcp.cmd")):
+    if any((root / p).exists() for p in (CODEX_CATALOG_FILE, "mcp.json", "scripts/run-mcp.sh", "scripts/run-mcp.cmd")):
         return CODEX
     for path in ("plugin.json", ".codex-plugin/plugin.json"):
         if {"mcp", "mcpServers"} & _read(root, path, []).keys():
@@ -240,6 +246,21 @@ def valid_tools(tools: Any) -> bool:
     return all(isinstance(n, str) for n in names) and set(names) == TOOL_NAMES
 
 
+def _is_codex_cache(root: Path) -> bool:
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+    return root.parent.name == "anvil" and root.parent.parent.parent == home / "plugins/cache"
+
+
+def _check_codex_catalog(root: Path, issues: list[str]) -> None:
+    # A host cache can contain the plugin without its registration catalog.
+    if not (root / CODEX_CATALOG_FILE).exists() and _is_codex_cache(root):
+        return
+    before = len(issues)
+    catalog = _read(root, CODEX_CATALOG_FILE, issues)
+    if len(issues) == before and any(catalog.get(key) != value for key, value in CODEX_MARKETPLACE.items()):
+        issues.append(f"Invalid {CODEX_CATALOG_FILE}: expected the local Anvil entry in anvil-local")
+
+
 def _check_openai(root: Path, edition: str, issues: list[str]) -> None:
     _required(root, ["assets/icon.png"], issues)
     public = _manifest(root, "plugin.json", issues)
@@ -253,6 +274,7 @@ def _check_openai(root: Path, edition: str, issues: list[str]) -> None:
     if public.get("skills") != "./skills/" or compat.get("skills") != "./skills/":
         issues.append("plugin.json and .codex-plugin/plugin.json must reference ./skills/")
     if edition == CODEX:
+        _check_codex_catalog(root, issues)
         if public.get("mcpServers") != "./mcp.json":
             issues.append("plugin.json: expected mcpServers pointing to ./mcp.json")
         if any(compat.get(key) != "./mcp.json" for key in ("mcp", "mcpServers")):

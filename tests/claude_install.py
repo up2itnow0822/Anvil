@@ -14,7 +14,6 @@ from string import Template
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_MANIFEST = ".claude-plugin/plugin.json"
-MARKETPLACE_MANIFEST = ".claude-plugin/marketplace.json"
 SKILLS = {
     "anvil-build", "anvil-doctor", "anvil-maintain", "anvil-market", "anvil-plan", "anvil-relay",
     "anvil-research", "anvil-review", "anvil-ship", "anvil-uat", "anvil-ue",
@@ -39,6 +38,7 @@ class ClaudeInstallTest(unittest.TestCase):
         self.config.mkdir(parents=True)
         self.cwd = root / "project"
         self.cwd.mkdir()
+        self.market = root / "Anvil for Claude Code"
         self.env = {
             "HOME": str(home),
             "CLAUDE_CONFIG_DIR": str(self.config),
@@ -67,9 +67,17 @@ class ClaudeInstallTest(unittest.TestCase):
     def cli(self, *args: str) -> str:
         return self.run_command(self.claude, "--setting-sources", "user", *args)
 
+    def unpack_marketplace(self) -> str:
+        out = self.market.parent / "dist"
+        built = json.loads(self.run_command(sys.executable, str(ROOT / "scripts/build-dist.py"), "--out-dir", str(out)))
+        version = built["version"]
+        archive = out / f"anvil-claude-plugin-v{version}.zip"
+        self.run_command("unzip", "-q", str(archive), "-d", str(self.market))
+        return version
+
     def check_cache(self, cache: Path, version: str) -> None:
         self.assertTrue(cache.is_relative_to(self.config / "plugins" / "cache"), str(cache))
-        self.assertEqual((cache / PLUGIN_MANIFEST).read_bytes(), (ROOT / PLUGIN_MANIFEST).read_bytes())
+        self.assertEqual((cache / PLUGIN_MANIFEST).read_bytes(), (self.market / PLUGIN_MANIFEST).read_bytes())
         inventory = self.cli("plugin", "validate", str(cache))
         for names, label, prefix in ((SKILLS, "skills", "anvil:"), (AGENTS, "agents", "anvil:"), (HOOKS, "hooks", "")):
             for name in sorted(names):
@@ -94,10 +102,10 @@ class ClaudeInstallTest(unittest.TestCase):
         self.assertEqual(replies[1]["serverInfo"]["version"], version)
         self.assertEqual(len(replies[2]["tools"]), 8)
 
-    def check_doctor(self, cache: Path) -> None:
+    def check_doctor(self, cache: Path, edition: str) -> None:
         data = self.cwd / "doctor-state"
         report = json.loads(self.run_command(str(cache / "bin" / "anvil"), "doctor", "--data-dir", str(data)))
-        self.assertEqual((report["status"], report.get("distribution")), ("pass", "full"), report)
+        self.assertEqual((report["status"], report.get("distribution")), ("pass", edition), report)
         self.assertEqual(Path(report["plugin_root"]).resolve(), cache)
         self.assertEqual(Path(report["data_dir"]).resolve(), data)
         self.assertTrue(report["invariants"]["pass"], report)
@@ -111,17 +119,28 @@ class ClaudeInstallTest(unittest.TestCase):
         self.assertTrue(all(case["pass"] for case in hooks["cases"]), hooks)
 
     def test_local_marketplace_install_and_uninstall(self) -> None:
+        """REQ-025: Install directly from the shipped Claude Code archive."""
+        version = self.unpack_marketplace()
+        self.check_marketplace(version, "claude-plugin")
+
+    def test_checkout_marketplace_install_and_uninstall(self) -> None:
+        """Keep the repository installation path covered alongside the archive."""
+        self.market = ROOT
         manifest = json.loads((ROOT / PLUGIN_MANIFEST).read_text(encoding="utf-8"))
-        marketplace = json.loads((ROOT / MARKETPLACE_MANIFEST).read_text(encoding="utf-8"))
-        version, market = manifest["version"], marketplace["name"]
+        self.check_marketplace(manifest["version"], "full")
+
+    def check_marketplace(self, version: str, edition: str) -> None:
+        manifest = json.loads((self.market / PLUGIN_MANIFEST).read_text(encoding="utf-8"))
+        self.assertEqual(version, manifest["version"])
+        market = "anvil-marketplace"
         plugin_id = f"anvil@{market}"
         print(self.cli("--version").strip(), flush=True)
         self.assertEqual(json.loads(self.cli("plugin", "marketplace", "list", "--json")), [])
 
-        self.cli("plugin", "marketplace", "add", "--scope", "user", str(ROOT))
+        self.cli("plugin", "marketplace", "add", str(self.market), "--scope", "user")
         registered, = json.loads(self.cli("plugin", "marketplace", "list", "--json"))
         self.assertEqual((registered["name"], registered["source"]), (market, "directory"))
-        self.assertEqual(Path(registered["path"]).resolve(), ROOT)
+        self.assertEqual(Path(registered["path"]).resolve(), self.market)
         before = json.loads(self.cli("plugin", "list", "--available", "--json"))
         builtins = [entry["id"] for entry in before["installed"]]
         self.assertTrue(all(identifier.endswith("@builtin") for identifier in builtins), builtins)
@@ -141,13 +160,14 @@ class ClaudeInstallTest(unittest.TestCase):
         declared = json.loads((cache / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["anvil"]
         self.assertEqual(launch, declared)
         self.check_mcp(cache, launch, version)
-        self.check_doctor(cache)
+        self.check_doctor(cache, edition)
 
         self.cli("plugin", "uninstall", plugin_id, "--scope", "user")
         remaining = json.loads(self.cli("plugin", "list", "--json"))
         self.assertCountEqual([entry["id"] for entry in remaining], builtins)
         self.cli("plugin", "marketplace", "remove", market)
         self.assertEqual(json.loads(self.cli("plugin", "marketplace", "list", "--json")), [])
+        self.assertTrue(self.market.is_dir())
 
 
 if __name__ == "__main__":

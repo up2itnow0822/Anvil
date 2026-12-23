@@ -2,6 +2,16 @@
 
 All notable changes to `anvil` are documented in this file.
 
+## [1.7.0] - 2026-12-23
+### Changed
+- Each archive includes setup and removal instructions for its edition. The Codex ZIP includes its own local marketplace. Register the extracted directory and install `anvil@anvil-local`.
+- `market init` leaves untested claims pending. The audit reports how many HTML pages it checked and identifies claims that need separate runtime or benchmark evidence.
+
+### Fixed
+- The audit compares complete mixed-case and Unicode options, quoted event names, and English or Spanish version labels including prerelease and build suffixes.
+- Relative Markdown links with titles, parentheses and encoded spaces now resolve correctly. Link examples inside inline code or fenced blocks are ignored.
+- Static HTML checks include pages beyond the first ten and distinguish head metadata from comments and body content.
+
 ## [1.6.0] - 2026-12-23
 ### Changed
 - CLI help and MCP discovery show required inputs for each UAT and state action. Missing and blank required values produce an error before writing. Give manual receipts an explicit stage, feedback a title and saved solutions both a title and a body.

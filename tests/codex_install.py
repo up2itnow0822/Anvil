@@ -10,7 +10,6 @@ import sys
 import tempfile
 import time
 import unittest
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +52,7 @@ class CodexInstallTest(unittest.TestCase):
         self.home = Path(temp.name).resolve()
         self.config = self.home / ".codex"
         self.cwd = self.home / "unrelated project"
-        self.market = self.home / "market"
+        self.market = self.home / "Anvil for Codex"
         for directory in (self.config, self.cwd, self.home / "tmp"):
             directory.mkdir()
         self.env = {
@@ -72,24 +71,12 @@ class CodexInstallTest(unittest.TestCase):
     def plugin(self, *args: str) -> dict:
         return json.loads(self.run_command(self.codex, "plugin", *args, "--json"))
 
-    def build_marketplace(self) -> str:
+    def unpack_marketplace(self) -> str:
         out = self.home / "dist"
         built = json.loads(self.run_command(sys.executable, str(ROOT / "scripts/build-dist.py"), "--out-dir", str(out)))
         version = built["version"]
-        plugin = self.market / "plugins/anvil"
-        with zipfile.ZipFile(out / f"anvil-codex-mcp-plugin-v{version}.zip") as archive:
-            archive.extractall(plugin)
-            for entry in archive.infolist():
-                if (entry.external_attr >> 16) & 0o111:
-                    (plugin / entry.filename).chmod(0o755)
-        catalog = self.market / ".agents/plugins/marketplace.json"
-        catalog.parent.mkdir(parents=True)
-        entry = {
-            "name": "anvil", "source": {"source": "local", "path": "./plugins/anvil"},
-            "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
-            "category": "Developer Tools",
-        }
-        catalog.write_text(json.dumps({"name": MARKET, "plugins": [entry]}), encoding="utf-8")
+        archive = out / f"anvil-codex-mcp-plugin-v{version}.zip"
+        self.run_command("unzip", "-q", str(archive), "-d", str(self.market))
         return version
 
     def check_discovery(self, cache: Path, version: str) -> None:
@@ -138,25 +125,32 @@ class CodexInstallTest(unittest.TestCase):
         self.assertEqual(hooks.get("cases", []), [], hooks)
 
     def test_local_plugin_install_and_uninstall(self) -> None:
+        """REQ-025: Install directly from the shipped Codex archive."""
         print(self.run_command(self.codex, "--version").strip(), flush=True)
-        version = self.build_marketplace()
+        version = self.unpack_marketplace()
         registration = self.plugin("marketplace", "add", str(self.market))
         self.assertEqual(registration["marketplaceName"], MARKET)
+        self.assertEqual(Path(registration["installedRoot"]).resolve(), self.market)
         self.assertFalse(registration["alreadyAdded"])
         self.assertEqual(self.plugin("list", "--marketplace", MARKET)["installed"], [])
         install = self.plugin("add", PLUGIN)
         self.assertEqual((install["pluginId"], install["version"]), (PLUGIN, version))
+        self.assertEqual(install["authPolicy"], "ON_INSTALL")
         cache = Path(install["installedPath"]).resolve()
         self.assertTrue(cache.is_relative_to(self.config / "plugins/cache"))
         entry, = self.plugin("list", "--marketplace", MARKET)["installed"]
         self.assertEqual(entry["pluginId"], PLUGIN)
         self.assertTrue(entry["enabled"])
+        self.assertEqual(entry["installPolicy"], "AVAILABLE")
         self.check_discovery(cache, version)
         self.check_doctor(cache)
         self.plugin("remove", PLUGIN)
         self.assertFalse(cache.exists())
         self.assertEqual(self.plugin("list", "--marketplace", MARKET)["installed"], [])
-        self.plugin("marketplace", "remove", MARKET)
+        removed = self.plugin("marketplace", "remove", MARKET)
+        self.assertEqual(removed["marketplaceName"], MARKET)
+        self.assertIsNone(removed["installedRoot"])
+        self.assertTrue(self.market.is_dir())
 
 
 if __name__ == "__main__":

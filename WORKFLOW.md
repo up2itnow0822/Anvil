@@ -1,5 +1,12 @@
-# Workflow: Durable acceptance records and session handoffs
-**Status:** building
+# Workflow: Verify release claims and packaged instructions
+**Status:** running
+
+## v1.7 verification
+- [x] Reproduced eight failures with installed 1.6.0. Compared actual CLI exits with documentation findings, opened each edition and exercised the host commands. A different model reviewed all proposals and confirmed the test catalog had hidden a gap in the delivered ZIP.
+- [x] All six documentation trials passed on the development build. Confirmed complete option and event names, version suffixes, valid and missing links, metadata on page twelve and pending evidence for benchmarks and installs.
+- [x] The five archive checks passed. Claude Code 2.1.352 installed from both the checkout and its ZIP in separate profiles. Codex 0.164.0 used the catalog supplied in its ZIP. Both offline hosts passed discovery and removal.
+- [x] Two reviewers reproduced incorrect results for list fences, indented examples, digit-leading options and JavaScript regular expressions. A second review found that nested quotes and HTML examples triggered false warnings and an inline comment could hide a later link. Corrected the parser and verified the surrounding prose. All 28 market tests passed on both Python versions.
+- [ ] Verify both interpreters, the reviewed tree, an approved merge, main checks and the upgraded installation.
 
 ## v1.6 verification
 - [x] Reproduce ten failures through installed 1.5.0 with disposable profiles. Confirm repeat initialization, concurrent records, handoff delivery and incomplete actions with separate model reviews and test them against the previous release.
@@ -8,7 +15,7 @@
 - [x] Compared all nine required actions in CLI help and packaged discovery. The official client tested missing and blank fields over both transports.
 - [x] A follow-up review caught relative path spellings and an interrupted atomic save. Four paths survived a records-only commit. The original ledger stayed byte-identical after a terminated write and revalidation passed after retry.
 - [x] Retested parent path segments and case aliases with both current and legacy checks. A clean records-only commit retained its passing result.
-- [ ] Verify the reviewed changes on both runtime generations, the extracted packages and installed hosts. Recheck the resulting merge and primary installation.
+- [x] Both model critiques covered the final tree, both Python suites ran 243 tests and the two filesystem skips ran on Linux. All five checksums and both host installs passed. [PR #12](https://github.com/up2itnow0822/Anvil/pull/12) merged that tree and all eight main jobs passed. The primary upgrade retained earlier state and all ten retests passed.
 
 ## v1.5 verification
 - [x] Reproduce incomplete maps, remote report loss and simultaneous first-use failures in the installed version. Check the same cases independently with another model.

@@ -20,7 +20,7 @@ Use this skill after `anvil-research` (or directly for well-understood `Standard
 3. **Threat Model & Abuse Cases (Mini-STRIDE):**
    - Identify every untrusted input boundary (HTTP, CLI args, file paths, env vars, third-party packages, LLM prompts/MCP tools) and the exact deterministic defense (input validation, parameterized queries, `shell=False`, `realpath` checks, secret hygiene).
 4. **Observability & Analytics as Spec:**
-   - For user-facing products, declare required health/doctor checks and any analytics events (`- event: <name>`) up front so `anvil_market` can verify instrumentation before launch.
+   - Define health checks and list each expected event in `.agents/product-marketing.md`. Use `` - event: `Export finished` `` for a name with spaces. Plan a separate delivery test for each event. `anvil_market` only looks for literal names in source.
 5. **Handoff to Stage 3 (`anvil-build`):**
    - Record a `plan` receipt via `anvil_state(action="record_receipt", stage="plan", status="pass", summary="...")`.
    - Break work into crisp vertical slices (each slice independently testable end-to-end).
