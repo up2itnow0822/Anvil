@@ -1,18 +1,28 @@
-"""Deterministic edit/write/MCP guard: net-new mocks, secrets, full self-protection, path containment."""
+"""Deterministic edit/write/MCP guard: net-new security sinks, mocks, secrets, self-protection, path containment."""
 from __future__ import annotations
 
+import ast
+import fnmatch
 import json
 import os
 import re
+import textwrap
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..common import detect_secrets, load_config, plugin_root, resolve_repo_root
+from .security_ast import TEXT_SINK_EXTS, scan_agentic_surface, scan_python_ast, scan_text_sinks
 
 CODE_EXTENSIONS = frozenset({
     ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
     ".go", ".rs", ".java", ".kt", ".rb", ".php", ".cs", ".swift",
 })
+
+SECURITY_DETECTOR_FILES: Tuple[str, ...] = (
+    "security.py", "security_ast.py", "shell_guard.py", "edit_guard.py", "test_guards_security.py",
+)
+TEST_FILENAME_GLOBS: Tuple[str, ...] = ("test_*.py", "*_test.*", "*.test.*", "*.spec.*")
+BLOCKING_SINK_SEVERITIES = frozenset({"critical", "high"})
 
 MOCK_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("python_unittest_mock", re.compile(r"\b(?:from\s+unittest(?:\.mock)?\s+import\s+.*\b(?:mock|MagicMock|AsyncMock|patch)\b|import\s+unittest\.mock|\bMagicMock\s*\(|\bAsyncMock\s*\(|@patch\s*\(|mock\.patch\s*\()")),
@@ -177,6 +187,101 @@ def _check_net_new_secrets(file_path: str, new_text: str, old_text: str) -> Opti
     }
 
 
+def _relative_posix(file_path: str, repo_root: Optional[Path]) -> str:
+    raw = Path(file_path).expanduser()
+    if not raw.is_absolute():
+        return raw.as_posix().lstrip("./")
+    try:
+        resolved = raw.resolve()
+    except OSError:
+        return raw.name
+    if repo_root is not None:
+        try:
+            return resolved.relative_to(repo_root.resolve()).as_posix()
+        except ValueError:
+            pass
+    for marker in ("skills", "agents", "rules", ".agents", "tests"):
+        if marker in resolved.parts:
+            idx = len(resolved.parts) - 1 - resolved.parts[::-1].index(marker)
+            return "/".join(resolved.parts[idx:])
+    return resolved.name
+
+
+def _is_test_path(rel: str, name: str) -> bool:
+    if "tests" in rel.split("/")[:-1]:
+        return True
+    low = name.lower()
+    return any(fnmatch.fnmatch(low, pat) for pat in TEST_FILENAME_GLOBS)
+
+
+def _scan_python_sinks(text: str, rel: str) -> List[Dict[str, Any]]:
+    if not text:
+        return []
+    try:
+        ast.parse(text)
+    except SyntaxError:
+        dedented = textwrap.dedent(text)
+        if dedented == text:
+            return []
+        return scan_python_ast(dedented, rel)
+    return scan_python_ast(text, rel)
+
+
+def _count_blocking_security_sinks(fpath: Path, rel: str, text: str, is_test: bool) -> Dict[str, int]:
+    if not text:
+        return {}
+    findings: List[Dict[str, Any]] = []
+    suffix = fpath.suffix.lower()
+    if not is_test:
+        if suffix == ".py":
+            findings.extend(_scan_python_sinks(text, rel))
+        if suffix in TEXT_SINK_EXTS:
+            findings.extend(scan_text_sinks(rel, text))
+    findings.extend(scan_agentic_surface(fpath, rel, text))
+    counts: Dict[str, int] = {}
+    for item in findings:
+        if item.get("severity") in BLOCKING_SINK_SEVERITIES:
+            rule = str(item["rule"])
+            counts[rule] = counts.get(rule, 0) + 1
+    return counts
+
+
+def check_net_new_security_sinks(
+    file_path: str,
+    new_text: str,
+    old_text: str = "",
+    cfg: Optional[Dict[str, Any]] = None,
+    repo_root: Optional[Path] = None,
+) -> Optional[Dict[str, str]]:
+    """Block net-new critical/high Tier 0 OWASP sinks and agentic poisoning unless opted out."""
+    if (cfg or {}).get("allowSecuritySinksOnEdit", False):
+        return None
+    if _is_anvil_detector_file(file_path, SECURITY_DETECTOR_FILES):
+        return None
+
+    fpath = Path(file_path).expanduser()
+    rel = _relative_posix(file_path, repo_root)
+    is_test = _is_test_path(rel, fpath.name)
+    new_counts = _count_blocking_security_sinks(fpath, rel, new_text, is_test)
+    if not new_counts:
+        return None
+    old_counts = _count_blocking_security_sinks(fpath, rel, old_text, is_test)
+    net_new = [
+        f"{rule} (+{cnt - old_counts.get(rule, 0)})"
+        for rule, cnt in sorted(new_counts.items())
+        if cnt > old_counts.get(rule, 0)
+    ]
+    if not net_new:
+        return None
+    return {
+        "decision": "deny",
+        "reason": (
+            f"Blocked net-new Tier 0 security sink ({', '.join(net_new)}) in `{fpath.name}`. "
+            "Use safe parameterized/sanitized APIs or opt out via `.anvil.json` `\"allowSecuritySinksOnEdit\": true`."
+        ),
+    }
+
+
 def evaluate_file_mutation(
     tool_name: str,
     args: Dict[str, Any],
@@ -196,11 +301,14 @@ def evaluate_file_mutation(
             return pre_check
 
     new_text, old_text = _extract_edit_texts(tool_name, file_path, args)
-    sec_res = _check_net_new_secrets(file_path, new_text, old_text)
-    if sec_res:
-        return sec_res
-    mock_res = check_net_new_mocks(file_path, new_text, old_text, config)
-    return mock_res or {"decision": "allow", "reason": ""}
+    for check in (
+        _check_net_new_secrets(file_path, new_text, old_text),
+        check_net_new_security_sinks(file_path, new_text, old_text, config, repo_root),
+        check_net_new_mocks(file_path, new_text, old_text, config),
+    ):
+        if check:
+            return check
+    return {"decision": "allow", "reason": ""}
 
 
 def evaluate_mcp_call(tool_name: str, args: Dict[str, Any]) -> Dict[str, str]:

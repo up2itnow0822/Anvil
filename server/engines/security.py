@@ -1,38 +1,25 @@
 """OWASP 2025/ASVS/Agentic static security scanner + Tier 1 auto-merge adapters."""
 from __future__ import annotations
 
-import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from ..common import detect_secrets, git_head_sha, iter_source_files, resolve_repo_root
 from ..state_db import StateDB
 from .edit_guard import _is_anvil_detector_file
-from .security_ast import scan_agentic_surface, scan_dependencies, scan_python_ast
+from .security_ast import (
+    TEXT_SINK_EXTS,
+    scan_agentic_surface,
+    scan_dependencies,
+    scan_python_ast,
+    scan_text_sinks,
+)
 from .tier1_adapters import run_tier1_security_scanners
 
 SCAN_EXTS = (
     ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go", ".rs",
     ".sh", ".yml", ".yaml", ".json", ".toml", ".md", ".env",
 )
-
-TEXT_SINK_RULES: Tuple[Tuple[str, str, str, re.Pattern[str], str], ...] = (
-    ("xss-innerhtml", "high", "A03:Injection/XSS", re.compile(r"\b(?:innerHTML|outerHTML|dangerouslySetInnerHTML|document\.write)\b"), "Use textContent or a vetted sanitizer."),
-    ("js-dynamic-eval", "high", "A03:Injection", re.compile(r"(?<!\.)\b(?:eval\s*\(|new\s+Function\s*\()"), "Eliminate dynamic eval/Function."),
-    ("js-child-process-exec", "high", "A03:CommandInjection", re.compile(r"\b(?:child_process\.exec|execSync)\s*\(\s*`[^`]*\$\{"), "Use `execFile`/`spawn` with an argv array instead of interpolated shell strings."),
-    ("js-sql-template-literal", "critical", "A03:SQLInjection", re.compile(r"`[^`]*(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b[^`]*\$\{", re.IGNORECASE), "Use parameterized SQL queries instead of template-literal interpolation."),
-    ("path-traversal-req", "high", "A01:PathTraversal", re.compile(r"\b(?:readFile|readFileSync|createReadStream|sendFile)\s*\([^)]*\b(?:req\.params|req\.query|req\.body)\b"), "Canonicalize with `path.resolve()` and enforce a base directory boundary."),
-    ("tls-verify-disabled", "high", "A02:Crypto", re.compile(r"\b(?:rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0|verify\s*=\s*False)\b"), "Keep TLS verification enabled."),
-    ("shell-pipe-install", "high", "A08:SupplyChain", re.compile(r"(?:curl|wget)\s+[^\n|]+\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b"), "Download with checksum verification instead of piping to sh."),
-)
-
-
-def _scan_text_sinks(rel: str, text: str) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    for rule_id, sev, owasp, pat, rem in TEXT_SINK_RULES:
-        for m in pat.finditer(text):
-            out.append({"rule": rule_id, "severity": sev, "owasp": owasp, "file": rel, "line": text.count("\n", 0, m.start()) + 1, "message": f"Security sink matched `{rule_id}`.", "remediation": rem})
-    return out
 
 
 def _scan_single_file(fpath: Path, rel: str) -> List[Dict[str, Any]]:
@@ -46,9 +33,9 @@ def _scan_single_file(fpath: Path, rel: str) -> List[Dict[str, Any]]:
             findings.append({"rule": f"secret:{sec['kind']}", "severity": "critical", "owasp": "A02:Secrets", "file": rel, "line": sec["line"], "message": f"Hardcoded credential ({sec['kind']}: {sec['preview']}).", "remediation": "Rotate and move to env/secret manager."})
     if fpath.suffix == ".py" and not rel.startswith("tests/"):
         findings.extend(scan_python_ast(text, rel))
-    if fpath.suffix in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".sh", ".py") and not rel.startswith("tests/"):
+    if fpath.suffix in TEXT_SINK_EXTS and not rel.startswith("tests/"):
         if not _is_anvil_detector_file(str(fpath), ("security.py", "security_ast.py", "shell_guard.py")):
-            findings.extend(_scan_text_sinks(rel, text))
+            findings.extend(scan_text_sinks(rel, text))
     findings.extend(scan_agentic_surface(fpath, rel, text))
     return findings
 
