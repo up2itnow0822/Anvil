@@ -7,9 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from server.common import find_cli
 from server.engines.edit_guard import check_self_protection, evaluate_file_mutation, evaluate_mcp_call
 from server.engines.security import run_security_scan
 from server.engines.shell_guard import evaluate_shell_command
+from server.engines.tier1_adapters import _is_ignored_path, _parse_gitleaks_findings, _run_gitleaks
 
 
 class TestGuardsAndSecurity(unittest.TestCase):
@@ -145,6 +147,45 @@ class TestGuardsAndSecurity(unittest.TestCase):
             res = run_security_scan(cwd=str(repo), include_tier1=False, data_dir=repo / ".data", record_receipt=False)
             rules = {f["rule"] for f in res["findings"]}
             self.assertTrue({"js-sql-template-literal", "js-child-process-exec", "path-traversal-req"}.issubset(rules))
+
+    def test_gitleaks_adapter_skips_ignore_dirs_before_cap(self) -> None:
+        for path in ("target/debug/lib.rmeta", r"packages\web\node_modules\pkg\index.js", "tests/__pycache__/mod.pyc"):
+            self.assertTrue(_is_ignored_path(path), f"Expected ignored: {path}")
+        for path in ("src/app.py", "src/target_utils.py", "lib/build_config.ts"):
+            self.assertFalse(_is_ignored_path(path), f"Unexpectedly ignored: {path}")
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td).resolve()
+            raw_leaks = [
+                {"RuleID": "github-pat", "File": str(repo / "target" / f"artifact_{i}.rmeta"), "StartLine": 1, "Description": "ignored"}
+                for i in range(18)
+            ] + [
+                {"RuleID": "github-pat", "File": str(repo / "node_modules" / "pkg" / "index.js"), "StartLine": 2, "Description": "ignored"},
+                {"RuleID": "github-pat", "File": str(repo / "src" / "app.py"), "StartLine": 7, "Description": "real leak"},
+            ]
+            parsed = _parse_gitleaks_findings(repo, raw_leaks)
+            self.assertEqual([f["file"].replace("\\", "/") for f in parsed], ["src/app.py"])
+
+            if not find_cli("gitleaks", repo):
+                return
+            fake_gh = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"
+            (repo / "target" / "debug").mkdir(parents=True)
+            (repo / "node_modules" / "pkg").mkdir(parents=True)
+            (repo / "src").mkdir(parents=True)
+            for i in range(16):
+                (repo / "target" / "debug" / f"blob_{i}.txt").write_text(f'token = "{fake_gh}"\n', encoding="utf-8")
+            (repo / "node_modules" / "pkg" / "index.js").write_text(f'const k = "{fake_gh}";\n', encoding="utf-8")
+            app_py = repo / "src" / "app.py"
+            app_py.write_text(f'TOKEN = "{fake_gh}"\n', encoding="utf-8")
+
+            ok, hits = _run_gitleaks(repo, [])
+            self.assertTrue(ok)
+            self.assertEqual([f["file"].replace("\\", "/") for f in hits], ["src/app.py"])
+
+            app_py.unlink()
+            ok_clean, hits_clean = _run_gitleaks(repo, [])
+            self.assertTrue(ok_clean)
+            self.assertEqual(hits_clean, [])
 
 
 if __name__ == "__main__":
