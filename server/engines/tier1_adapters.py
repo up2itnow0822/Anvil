@@ -5,14 +5,18 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..common import find_cli, run_proc
+from ..common import IGNORE_DIRS, find_cli, run_proc
 
 
 def _rel(repo: Path, raw_name: str) -> str:
     try:
-        return str(Path(raw_name).resolve().relative_to(repo))
+        return str(Path(raw_name).resolve().relative_to(repo.resolve()))
     except ValueError:
         return raw_name
+
+
+def _is_ignored_path(rel: str) -> bool:
+    return any(part in IGNORE_DIRS for part in rel.replace("\\", "/").split("/") if part)
 
 
 def _run_json_cmd(cmd: List[str], repo: Path, timeout: int = 15, ok_codes: Tuple[int, ...] = (0, 1)) -> Optional[Any]:
@@ -66,6 +70,28 @@ def _run_semgrep(repo: Path, files: List[Path]) -> Tuple[bool, List[Dict[str, An
     ]
 
 
+def _parse_gitleaks_findings(repo: Path, leaks: List[Any]) -> List[Dict[str, Any]]:
+    findings: List[Dict[str, Any]] = []
+    for lk in leaks:
+        if not isinstance(lk, dict):
+            continue
+        rel = _rel(repo, str(lk.get("File", "")))
+        if _is_ignored_path(rel):
+            continue
+        findings.append({
+            "rule": f"gitleaks:{lk.get('RuleID', 'secret')}",
+            "severity": "critical",
+            "owasp": "A02:Secrets",
+            "file": rel,
+            "line": lk.get("StartLine", 1),
+            "message": lk.get("Description", "Gitleaks secret detected"),
+            "remediation": "Rotate secret and move to environment/secret manager.",
+        })
+        if len(findings) >= 15:
+            break
+    return findings
+
+
 def _run_gitleaks(repo: Path, _files: List[Path]) -> Tuple[bool, List[Dict[str, Any]]]:
     exe = find_cli("gitleaks", repo)
     if not exe:
@@ -73,10 +99,7 @@ def _run_gitleaks(repo: Path, _files: List[Path]) -> Tuple[bool, List[Dict[str, 
     leaks = _run_json_cmd([exe, "detect", "--no-git", "--report-format", "json", "--report-path", "-", "--source", str(repo)], repo, timeout=20, ok_codes=(1,))
     if not isinstance(leaks, list):
         return True, []
-    return True, [
-        {"rule": f"gitleaks:{lk.get('RuleID', 'secret')}", "severity": "critical", "owasp": "A02:Secrets", "file": _rel(repo, lk.get("File", "")), "line": lk.get("StartLine", 1), "message": lk.get("Description", "Gitleaks secret detected"), "remediation": "Rotate secret and move to environment/secret manager."}
-        for lk in leaks[:15]
-    ]
+    return True, _parse_gitleaks_findings(repo, leaks)
 
 
 def _extract_osv_findings(repo: Path, groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
