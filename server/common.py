@@ -22,6 +22,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "protectedBranches": ["main", "master"],
     "allowMainPush": False,
     "allowMocks": False,
+    "allowSecuritySinksOnEdit": False,
     "allowNoChecks": False,
     "hostContext": True,
     "verify": {"command": "", "timeoutSec": 180},

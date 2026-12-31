@@ -104,6 +104,40 @@ class TestHooksContract(unittest.TestCase):
             self.assertEqual(cur_code, 0)
             self.assertEqual(cur_out["permission"], "deny")
 
+    def test_pre_tool_use_blocks_net_new_innerhtml_and_allows_clean_dom(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo, data_dir = root / "repo", root / "data"
+            repo.mkdir()
+            target = repo / "app.js"
+
+            deny_payload = {
+                "conversationId": "sec-edit-1",
+                "cwd": str(repo),
+                "toolCall": {
+                    "id": "e1",
+                    "name": "write_file",
+                    "args": {"Path": str(target), "Content": "node.innerHTML = payload;\n"},
+                },
+            }
+            code, out, _, err = self._run_hook("pre-tool-use", deny_payload, data_dir)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(out["decision"], "deny")
+            self.assertIn("xss-innerhtml", out["reason"])
+
+            allow_payload = {
+                "conversationId": "sec-edit-1",
+                "cwd": str(repo),
+                "toolCall": {
+                    "id": "e2",
+                    "name": "write_file",
+                    "args": {"Path": str(target), "Content": "node.textContent = payload;\n"},
+                },
+            }
+            code, out, _, err = self._run_hook("pre-tool-use", allow_payload, data_dir)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(out, {"decision": "allow"})
+
     def test_session_start_delivers_pending_handoffs_once_on_supported_hosts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

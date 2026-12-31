@@ -13,6 +13,18 @@ POPULAR_PACKAGES = (
     "express", "react", "lodash", "axios", "typescript", "vite", "next", "zod", "prisma",
 )
 
+TEXT_SINK_EXTS = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".sh", ".py"})
+
+TEXT_SINK_RULES: Tuple[Tuple[str, str, str, re.Pattern[str], str], ...] = (
+    ("xss-innerhtml", "high", "A03:Injection/XSS", re.compile(r"\b(?:innerHTML|outerHTML|dangerouslySetInnerHTML|document\.write)\b"), "Use textContent or a vetted sanitizer."),
+    ("js-dynamic-eval", "high", "A03:Injection", re.compile(r"(?<!\.)\b(?:eval\s*\(|new\s+Function\s*\()"), "Eliminate dynamic eval/Function."),
+    ("js-child-process-exec", "high", "A03:CommandInjection", re.compile(r"\b(?:child_process\.exec|execSync)\s*\(\s*`[^`]*\$\{"), "Use `execFile`/`spawn` with an argv array instead of interpolated shell strings."),
+    ("js-sql-template-literal", "critical", "A03:SQLInjection", re.compile(r"`[^`]*(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b[^`]*\$\{", re.IGNORECASE), "Use parameterized SQL queries instead of template-literal interpolation."),
+    ("path-traversal-req", "high", "A01:PathTraversal", re.compile(r"\b(?:readFile|readFileSync|createReadStream|sendFile)\s*\([^)]*\b(?:req\.params|req\.query|req\.body)\b"), "Canonicalize with `path.resolve()` and enforce a base directory boundary."),
+    ("tls-verify-disabled", "high", "A02:Crypto", re.compile(r"\b(?:rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0|verify\s*=\s*False)\b"), "Keep TLS verification enabled."),
+    ("shell-pipe-install", "high", "A08:SupplyChain", re.compile(r"(?:curl|wget)\s+[^\n|]+\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b"), "Download with checksum verification instead of piping to sh."),
+)
+
 AGENTIC_POISON_PATTERNS: Tuple[Tuple[str, re.Pattern[str], str], ...] = (
     (
         "hidden-bidi-unicode",
@@ -164,14 +176,33 @@ def scan_dependencies(repo: Path) -> List[Dict[str, Any]]:
     return _scan_package_json(repo) + _scan_requirements_txt(repo)
 
 
+def scan_text_sinks(rel: str, text: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    if not text:
+        return out
+    for rule_id, sev, owasp, pat, rem in TEXT_SINK_RULES:
+        for m in pat.finditer(text):
+            out.append({
+                "rule": rule_id,
+                "severity": sev,
+                "owasp": owasp,
+                "file": rel,
+                "line": text.count("\n", 0, m.start()) + 1,
+                "message": f"Security sink matched `{rule_id}`.",
+                "remediation": rem,
+            })
+    return out
+
+
 def scan_agentic_surface(fpath: Path, rel: str, text: str) -> List[Dict[str, Any]]:
+    if not text:
+        return []
     agent_names = ("SKILL.md", "AGENTS.md", "GEMINI.md", "mcp_config.json", "hooks.json", "plugin.json")
     if fpath.name not in agent_names and not rel.startswith(("skills/", "agents/", "rules/", ".agents/")):
         return []
     findings: List[Dict[str, Any]] = []
     for rule_id, pat, msg in AGENTIC_POISON_PATTERNS:
-        m = pat.search(text)
-        if m:
+        for m in pat.finditer(text):
             findings.append({"rule": rule_id, "severity": "critical", "owasp": "ASI01:AgenticPromptPoisoning", "file": rel, "line": text.count("\n", 0, m.start()) + 1, "message": msg, "remediation": "Remove hidden Unicode or injection directive."})
     if fpath.name in ("mcp_config.json", ".mcp.json", "mcp.json"):
         findings.extend(_check_mcp_http_endpoints(rel, text))
