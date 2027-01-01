@@ -14,6 +14,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from server.engines.doctor_layout import FULL, check_layout
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVES = (
@@ -314,3 +316,23 @@ class TestDoctorDistributions(unittest.TestCase):
                 self.assert_skipped(result["hooks_contract"])
                 self.assertTrue(result["mcp_handshake"]["pass"], result)
                 self.assertEqual(result["mcp_handshake"]["tool_count"], 8)
+
+    def test_full_layout_validates_antigravity_agent_tools(self) -> None:
+        self.assertTrue(check_layout(ROOT, FULL)["pass"], check_layout(ROOT, FULL))
+        with tempfile.TemporaryDirectory(prefix="anvil-agents-") as tmp:
+            copy_root = Path(tmp) / "anvil"
+            shutil.copytree(ROOT, copy_root, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__"))
+            critic = copy_root / "agents/anvil-code-critic.md"
+            text = critic.read_text(encoding="utf-8")
+            critic.write_text(text.replace("  - send_message", "  - call_mcp_tool\n  - send_message"), encoding="utf-8")
+            bad = check_layout(copy_root, FULL)
+            self.assertFalse(bad["pass"], bad)
+            joined = "\n".join(bad["issues"])
+            self.assertIn("anvil-code-critic.md", joined)
+            self.assertIn("call_mcp_tool", joined)
+
+            critic.write_text(text, encoding="utf-8")
+            (copy_root / "agents/anvil-scout.md").unlink()
+            missing = check_layout(copy_root, FULL)
+            self.assertFalse(missing["pass"], missing)
+            self.assertIn("Missing agents/anvil-scout.md", missing["issues"])
