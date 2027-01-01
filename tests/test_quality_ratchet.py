@@ -194,6 +194,31 @@ class TestQualityRatchetAndMap(unittest.TestCase):
             self.assertIn("nesting-depth", rules)
             self.assertIn("complexity", rules)
 
+    def test_path_overrides_enforce_stricter_per_directory_loc_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            (repo / ".anvil.json").write_text(
+                '{"quality":{"maxNewFileLoc":450,"pathOverrides":{'
+                '"crates/":{"maxNewFileLoc":420},'
+                '"crates/sk-mcp/":{"maxNewFileLoc":400}'
+                '}}}\n',
+                encoding="utf-8",
+            )
+            for rel, lines in (
+                ("crates/sk-mcp/src/big.rs", 404),
+                ("crates/sk-other/src/mid.rs", 410),
+                ("top.rs", 430),
+            ):
+                target = repo / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("".join(f"// line {i}\n" for i in range(lines)), encoding="utf-8")
+            result = run_quality_check(cwd=str(repo), scope="full", data_dir=repo / ".data", record_receipt=False)
+            loc_hits = [(f["file"], f["message"]) for f in result["findings"] if f["rule"] == "file-loc"]
+            self.assertEqual(len(loc_hits), 1, result)
+            self.assertEqual(loc_hits[0][0], "crates/sk-mcp/src/big.rs")
+            self.assertIn("budget <= 400", loc_hits[0][1])
+
 
 if __name__ == "__main__":
     unittest.main()

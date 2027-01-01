@@ -33,6 +33,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "maxNesting": 4,
         "maxParams": 6,
         "minCloneLines": 8,
+        "pathOverrides": {},
     },
     "contextRelay": {
         "warnTokens": 80000,
