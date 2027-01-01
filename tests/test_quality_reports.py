@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from server.engines.quality import run_quality_check
 from server.engines.quality_adapters import file_batches, parse_report
 
 
@@ -75,3 +77,82 @@ class QualityReportTest(unittest.TestCase):
             self.assertEqual(report["status"], "pass")
             self.assertEqual(report["tier1_runs"]["tsc"]["status"], "skipped")
             self.assertNotIn("tsc", report["tier1_tools_merged"])
+            self.assertEqual(report["tier1_runs"]["clippy"]["status"], "skipped")
+            self.assertNotIn("clippy", report["tier1_tools_merged"])
+
+    def test_clippy_report_parsing_and_deduplication(self) -> None:
+        warn = {
+            "reason": "compiler-message",
+            "message": {
+                "level": "warning",
+                "code": {"code": "clippy::needless_return"},
+                "message": "unneeded `return` statement",
+                "spans": [{"file_name": "src/lib.rs", "line_start": 4, "is_primary": True}],
+            },
+        }
+        err = {
+            "reason": "compiler-message",
+            "message": {
+                "level": "error",
+                "code": {"code": "E0308"},
+                "message": "mismatched types",
+                "spans": [{"file_name": "src/main.rs", "line_start": 9, "is_primary": True}],
+            },
+        }
+        summary = {"reason": "compiler-message", "message": {"level": "warning", "code": None, "message": "1 warning emitted", "spans": []}}
+        lines = "\n".join(json.dumps(x) for x in (warn, warn, err, summary, {"reason": "build-finished", "success": False}))
+        repo = Path("/tmp/demo-ws")
+        issues = parse_report("clippy", repo, 101, lines, manifest_dir=repo / "crates/app")
+        self.assertEqual(
+            [(i["rule"], i["severity"], i["file"], i["line"]) for i in issues],
+            [("clippy:needless_return", "medium", "crates/app/src/lib.rs", 4), ("clippy:E0308", "high", "crates/app/src/main.rs", 9)],
+        )
+
+    def test_clippy_incomplete_and_malformed_reports(self) -> None:
+        finished = json.dumps({"reason": "build-finished", "success": True})
+        for code, output in [
+            (0, "not JSON"),
+            (0, json.dumps({"reason": "compiler-artifact"})),
+            (101, finished),
+            (2, finished),
+            (124, finished),
+        ]:
+            with self.subTest(code=code, output=output):
+                with self.assertRaises(ValueError):
+                    parse_report("clippy", Path.cwd(), code, output)
+
+    def test_cargo_clippy_real_crate_and_clean_tree(self) -> None:
+        cargo = shutil.which("cargo")
+        if not cargo or subprocess.run([cargo, "clippy", "--version"], capture_output=True).returncode != 0:
+            self.skipTest("cargo clippy not available")
+        with tempfile.TemporaryDirectory(prefix="anvil-rs-") as temp:
+            repo = Path(temp)
+            (repo / "src").mkdir()
+            (repo / "Cargo.toml").write_text('[package]\nname="demo"\nversion="0.1.0"\nedition="2021"\n', encoding="utf-8")
+            (repo / "src/lib.rs").write_text("pub fn ok(x: i32) -> i32 { x + 1 }\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            before = set(repo.iterdir())
+
+            clean = run_quality_check(cwd=str(repo), scope="full", record_receipt=False)
+            self.assertEqual(clean["status"], "pass", clean)
+            self.assertIn("clippy", clean["tier1_tools_merged"])
+            self.assertEqual(clean["tier1_runs"]["clippy"]["status"], "complete")
+            self.assertEqual(set(repo.iterdir()), before)
+
+            (repo / "src/lib.rs").write_text("pub fn f(x: bool) -> bool { if x { return true; } else { return false; } }\n", encoding="utf-8")
+            warn = run_quality_check(cwd=str(repo), scope="full", record_receipt=False)
+            self.assertEqual(warn["status"], "warn", warn)
+            clippy_warns = [i for i in warn["findings"] if i["rule"].startswith("clippy:")]
+            self.assertTrue(clippy_warns, warn)
+            keys = [(i["rule"], i["file"], i["line"], i["message"]) for i in clippy_warns]
+            self.assertEqual(len(keys), len(set(keys)), clippy_warns)
+
+            (repo / "src/lib.rs").write_text("pub fn broken( { }\n", encoding="utf-8")
+            err = run_quality_check(cwd=str(repo), scope="full", record_receipt=False)
+            self.assertEqual(err["status"], "fail", err)
+            self.assertTrue(any(i["rule"].startswith("clippy:") and i["severity"] == "high" for i in err["findings"]), err)
+
+            (repo / "Cargo.toml").write_text("[package\nbroken\n", encoding="utf-8")
+            bad = run_quality_check(cwd=str(repo), scope="full", record_receipt=False)
+            self.assertEqual(bad["status"], "fail", bad)
+            self.assertEqual(bad["tier1_runs"]["clippy"]["status"], "incomplete")
