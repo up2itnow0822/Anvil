@@ -11,7 +11,6 @@ tools:
   - read_file
   - run_command
   - search_web
-  - call_mcp_tool
   - send_message
 inheritMcp: true
 inheritCustomizations: true

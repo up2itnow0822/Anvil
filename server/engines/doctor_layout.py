@@ -24,6 +24,12 @@ TOOL_NAMES = {spec["name"] for spec in TOOL_SPECS}
 DIRECT_COMMANDS = {"bin/anvil", "scripts/run-cli.sh", "scripts/run-hook.sh", "scripts/install.sh"}
 SKILLS = ("build", "doctor", "maintain", "market", "plan", "relay", "research", "review", "ship", "uat", "ue")
 CLAUDE_AGENTS = [f"./platform/claude/agents/anvil-{name}.md" for name in ("code-critic", "security-auditor", "scout")]
+ANTIGRAVITY_AGENTS = [f"agents/anvil-{name}.md" for name in ("code-critic", "security-auditor", "scout")]
+VALID_ANTIGRAVITY_AGENT_TOOLS = frozenset({
+    "read_file", "view_file", "edit_file", "write_file", "run_command", "manage_task",
+    "search_web", "send_message", "list_dir", "grep_search", "find_by_name",
+    "replace_file_content", "multi_replace_file_content",
+})
 HOOKS = {
     "SessionStart": "session-start", "PreInvocation": "pre-invocation", "PreToolUse": "pre-tool-use",
     "PostToolUse": "post-tool-use", "Stop": "stop",
@@ -139,12 +145,54 @@ def _windows_launcher(command: Any, args: Any) -> bool:
     )
 
 
+def _extract_tool_items(frontmatter: list[str]) -> list[str]:
+    tools: list[str] = []
+    in_tools = False
+    for raw in frontmatter:
+        stripped = raw.strip()
+        if stripped.startswith("tools:"):
+            rest = stripped[6:].strip()
+            if rest.startswith("[") and rest.endswith("]"):
+                return [t.strip().strip("'\"") for t in rest[1:-1].split(",") if t.strip()]
+            in_tools = not rest
+        elif in_tools and stripped.startswith("- "):
+            tools.append(stripped[2:].strip().strip("'\""))
+        elif in_tools and stripped and not raw[0].isspace():
+            break
+    return tools
+
+
+def _parse_agent_tools(text: str) -> list[str] | None:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    return _extract_tool_items(lines[1:end]) if end is not None else None
+
+
+def _check_antigravity_agents(root: Path, issues: list[str]) -> None:
+    _required(root, ANTIGRAVITY_AGENTS, issues)
+    for rel in ANTIGRAVITY_AGENTS:
+        path = root / rel
+        if not path.is_file():
+            continue
+        tools = _parse_agent_tools(path.read_text(encoding="utf-8", errors="replace"))
+        if tools is None:
+            continue
+        for tool in tools:
+            if tool in VALID_ANTIGRAVITY_AGENT_TOOLS:
+                continue
+            hint = " (use inheritMcp: true instead of call_mcp_tool in tools)" if tool == "call_mcp_tool" else ""
+            issues.append(f"{rel}: unknown Antigravity agent tool '{tool}'{hint}")
+
+
 def _check_core(root: Path, issues: list[str]) -> None:
     _manifest(root, ".antigravity-plugin/plugin.json", issues)
     if os.name != "nt" and not os.access(root / "scripts/run-mcp.sh", os.X_OK):
         issues.append("Full installations require an executable scripts/run-mcp.sh")
     if (root / "plugin.json").exists():
         issues.append("Invariant I-9 violated: root plugin.json present (use .antigravity-plugin/plugin.json)")
+    _check_antigravity_agents(root, issues)
     _check_core_mcp(root, issues)
 
 
