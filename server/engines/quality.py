@@ -95,6 +95,36 @@ def _git_old_file(repo: Path, rel: str, base_ref: Optional[str] = None) -> str:
     return out if code == 0 else ""
 
 
+OVERRIDE_LIMIT_KEYS = ("maxNewFileLoc", "maxFunctionLoc", "maxComplexity", "maxNesting", "maxParams")
+
+
+def _prefix_matches(norm_rel: str, norm_prefix: str) -> bool:
+    if not norm_prefix:
+        return False
+    base = norm_prefix.rstrip("/")
+    return bool(base) and (norm_rel == base or norm_rel.startswith(base + "/"))
+
+
+def _effective_quality_limits(rel: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    limits = {k: v for k, v in cfg["quality"].items() if k != "pathOverrides"}
+    overrides = cfg["quality"].get("pathOverrides")
+    if not isinstance(overrides, dict):
+        return limits
+    norm_rel = rel.replace("\\", "/").lstrip("./")
+    matches: List[Tuple[str, Dict[str, Any]]] = []
+    for prefix, patch in overrides.items():
+        if isinstance(prefix, str) and isinstance(patch, dict):
+            norm_prefix = prefix.replace("\\", "/").lstrip("./")
+            if _prefix_matches(norm_rel, norm_prefix):
+                matches.append((norm_prefix, patch))
+    for _, patch in sorted(matches, key=lambda pair: len(pair[0])):
+        for key in OVERRIDE_LIMIT_KEYS:
+            val = patch.get(key)
+            if type(val) is int and val > 0:
+                limits[key] = val
+    return limits
+
+
 def _check_file_loc_and_mocks(
     fpath: Path,
     rel: str,
@@ -107,7 +137,7 @@ def _check_file_loc_and_mocks(
     debt: List[Dict[str, Any]] = []
     loc = len(text.splitlines())
     old_loc = len(old_text.splitlines()) if old_text else 0
-    max_loc = cfg["quality"]["maxNewFileLoc"]
+    max_loc = _effective_quality_limits(rel, cfg)["maxNewFileLoc"]
     if loc > max_loc:
         issue = {"rule": "file-loc", "severity": "medium", "file": rel, "line": 1, "message": f"File is {loc} LOC (budget <= {max_loc}).", "remediation": "Split cohesive submodules."}
         (blocking if (is_new or loc > old_loc + 20) else debt).append(issue)
@@ -153,7 +183,7 @@ def _evaluate_file(
     is_new = old_git_path is None
     old_text = "" if is_new else _git_old_file(repo, old_git_path, base_ref)
     blocking, debt = _check_file_loc_and_mocks(fpath, rel, text, old_text, is_new, cfg)
-    limits = cfg["quality"]
+    limits = _effective_quality_limits(rel, cfg)
     if fpath.suffix == ".py":
         issues, fn_stats = analyze_python_text(text, rel, limits)
         _, old_fn_stats = analyze_python_text(old_text, rel, limits) if old_text else ([], {})
