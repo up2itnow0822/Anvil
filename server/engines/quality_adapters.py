@@ -30,6 +30,8 @@ FLAGS = {
     "pyright": ["--outputjson"],
 }
 TS_ERROR = re.compile(r"^(?:(.+)\((\d+),\d+\):\s+)?error (TS\d+):\s+(.+)$")
+RUST_CONFIGS = {"Cargo.toml", "Cargo.lock", "clippy.toml", ".clippy.toml", "rust-toolchain.toml", "rust-toolchain"}
+WORKSPACE_HEADER_RE = re.compile(r"^\s*\[workspace\]", re.MULTILINE)
 
 
 def file_batches(files: List[Path]) -> Iterator[List[str]]:
@@ -109,10 +111,85 @@ def _tsc(text: str) -> Iterator[Issue]:
             yield _issue("tsc:" + code, True, source, int(row) if row else None, message)
 
 
+def _clippy_rule(code: Optional[str], level: str) -> str:
+    if isinstance(code, str) and code:
+        return "clippy:" + (code[8:] if code.startswith("clippy::") else code)
+    return "clippy:" + level
+
+
+def _resolve_clippy_path(raw_file: Any, manifest_dir: Path, repo: Path) -> Optional[str]:
+    if not isinstance(raw_file, str) or not raw_file:
+        return None
+    path = Path(raw_file)
+    full = path if path.is_absolute() else (manifest_dir / path)
+    try:
+        return full.resolve().relative_to(repo.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _clippy_span(spans: Any, manifest_dir: Path, repo: Path) -> Tuple[Optional[str], Optional[int]]:
+    if not isinstance(spans, list):
+        return None, None
+    dicts = [s for s in spans if isinstance(s, dict)]
+    span = next((s for s in dicts if s.get("is_primary") is True), dicts[0] if dicts else None)
+    if span is None:
+        return None, None
+    source = _resolve_clippy_path(span.get("file_name"), manifest_dir, repo)
+    line_start = span.get("line_start")
+    line = line_start if type(line_start) is int and line_start >= 1 else None
+    return source, line
+
+
+def _clippy_message(msg: Any, manifest_dir: Path, repo: Path) -> Optional[Issue]:
+    if not isinstance(msg, dict):
+        raise ValueError("invalid clippy message")
+    level = msg.get("level")
+    if level not in ("error", "warning"):
+        return None
+    code_obj = msg.get("code")
+    code = code_obj.get("code") if isinstance(code_obj, dict) else None
+    spans = msg.get("spans") or []
+    if not spans and not code:
+        return None
+    source, line = _clippy_span(spans, manifest_dir, repo)
+    return _issue(_clippy_rule(code, level), level == "error", source, line, msg.get("message", ""))
+
+
+def _clippy(text: str, manifest_dir: Path, repo: Path) -> List[Issue]:
+    finished = False
+    items: List[Issue] = []
+    seen: Set[Tuple[str, Optional[str], Optional[int], str]] = set()
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        obj = json.loads(raw)
+        if not isinstance(obj, dict):
+            raise ValueError("expected clippy JSON object")
+        reason = obj.get("reason")
+        if reason == "build-finished":
+            finished = True
+        elif reason == "compiler-message":
+            issue = _clippy_message(obj.get("message"), manifest_dir, repo)
+            if issue is None:
+                continue
+            key = (issue["rule"], issue["file"], issue["line"], issue["message"])
+            if key not in seen:
+                seen.add(key)
+                items.append(issue)
+    if not finished:
+        raise ValueError("clippy did not emit build-finished")
+    return items
+
+
 JSON_READERS = {"ruff": _ruff, "biome": _biome, "eslint": _eslint, "pyright": _pyright}
 
 
-def _parse(name: str, code: int, text: str) -> List[Issue]:
+def _parse(name: str, code: int, text: str, repo: Path, manifest_dir: Path) -> List[Issue]:
+    if name == "clippy":
+        if code not in (0, 101):
+            raise ValueError("clippy did not complete")
+        return _clippy(text, manifest_dir, repo)
     if name == "tsc":
         if code not in (0, 1, 2):
             raise ValueError("compiler did not complete")
@@ -129,10 +206,12 @@ def _parse(name: str, code: int, text: str) -> List[Issue]:
     return items
 
 
-def parse_report(name: str, repo: Path, code: int, text: str) -> List[Issue]:
+def parse_report(
+    name: str, repo: Path, code: int, text: str, manifest_dir: Optional[Path] = None,
+) -> List[Issue]:
     """A nonzero exit without a usable diagnostic cannot be credited as a clean run."""
     try:
-        items = _parse(name, code, text)
+        items = _parse(name, code, text, repo, manifest_dir or repo)
         if code and not items:
             raise ValueError("missing diagnostics")
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
@@ -258,6 +337,83 @@ def _analyze(name: str, repo: Path, files: List[Path], findings: List[Issue]) ->
     return run
 
 
+def _discover_cargo_projects(repo: Path) -> List[Tuple[Path, bool]]:
+    manifests = sorted(
+        (p for p in iter_source_files(repo, (".toml",)) if p.name == "Cargo.toml"),
+        key=lambda p: (len(p.parts), p.as_posix()),
+    )
+    workspace_roots: List[Path] = []
+    projects: List[Tuple[Path, bool]] = []
+    for manifest in manifests:
+        text = manifest.read_text(encoding="utf-8", errors="ignore")
+        is_ws = bool(WORKSPACE_HEADER_RE.search(text))
+        parent = manifest.parent
+        if not is_ws and any(parent.is_relative_to(ws) for ws in workspace_roots):
+            continue
+        if is_ws:
+            workspace_roots.append(parent)
+        projects.append((manifest, is_ws))
+    return projects
+
+
+def _run_clippy_manifest(
+    cargo: str, repo: Path, manifest: Path, is_ws: bool, deadline: float,
+) -> List[Issue]:
+    manifest_dir = manifest.parent
+    lockfile = manifest_dir / "Cargo.lock"
+    had_lockfile = lockfile.exists()
+    cmd = [cargo, "clippy", "--manifest-path", str(manifest), "--offline", "--all-targets", "--no-deps", "--message-format=json"]
+    if is_ws:
+        cmd.append("--workspace")
+    if had_lockfile:
+        cmd.append("--locked")
+    try:
+        if (manifest_dir / "target").exists():
+            code, out = _execute(cmd, repo, deadline)
+        else:
+            with tempfile.TemporaryDirectory(prefix="anvil-clippy-") as folder:
+                code, out = _execute([*cmd, "--target-dir", folder], repo, deadline)
+        return parse_report("clippy", repo, code, out, manifest_dir=manifest_dir)
+    finally:
+        if not had_lockfile and lockfile.exists():
+            try:
+                lockfile.unlink()
+            except OSError:
+                pass
+
+
+def _run_clippy(repo: Path, manifests: List[Tuple[Path, bool]], findings: List[Issue]) -> dict:
+    if not manifests:
+        return {"status": "skipped", "reason": "no Cargo.toml"}
+    cargo = find_cli("cargo", repo)
+    if not cargo:
+        return {"status": "skipped", "reason": "not installed"}
+    vcode, _, _ = run_proc([cargo, "clippy", "--version"], cwd=repo, timeout=5)
+    if vcode != 0:
+        return {"status": "skipped", "reason": "clippy not installed"}
+    run: Dict[str, Any] = {"status": "complete", "scope": "project", "completed_batches": 0}
+    deadline = time.monotonic() + 60
+    try:
+        for manifest, is_ws in manifests:
+            findings.extend(_run_clippy_manifest(cargo, repo, manifest, is_ws, deadline))
+            run["completed_batches"] += 1
+    except (ValueError, OSError, RuntimeError) as exc:
+        reason = str(exc) if type(exc) is ValueError else "clippy could not run or return readable output."
+        run.update(status="incomplete", reason=reason)
+        findings.append(_incomplete("clippy", reason))
+    return run
+
+
+def _analyze_clippy(
+    repo: Path, target_files: List[Path], changed: Set[str], names: Set[str], findings: List[Issue],
+) -> dict:
+    cargo_projects = _discover_cargo_projects(repo)
+    rust_affected = any(f.suffix.lower() == ".rs" for f in target_files) or bool(names & RUST_CONFIGS)
+    if changed and cargo_projects and not rust_affected:
+        return {"status": "skipped", "reason": "no matching files"}
+    return _run_clippy(repo, cargo_projects, findings)
+
+
 def run_tier1_quality_linters(
     repo: Path, target_files: List[Path], all_files: List[Path], changed: Set[str],
 ) -> Tuple[Dict[str, dict], List[Issue]]:
@@ -273,4 +429,5 @@ def run_tier1_quality_linters(
             runs[name]["scope"] = "configuration change"
     configs = [p for p in iter_source_files(repo, (".json",)) if p.name == "tsconfig.json"]
     runs["tsc"] = _analyze("tsc", repo, configs, findings)
+    runs["clippy"] = _analyze_clippy(repo, target_files, changed, names, findings)
     return runs, findings
